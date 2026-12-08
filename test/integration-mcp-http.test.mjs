@@ -32,7 +32,6 @@ test("read HTTP rejection retries once; an applied write with an unreadable resp
   const { previewToken } = await harness.preview("update_transaction", args);
   harness.fake.injectFault({ method: "PUT", path: "/transactions/fake-import", afterApply: true, mode: "body-disconnect" });
   const result = await harness.call("update_transaction", { ...args, previewToken, confirmed: true });
-  // A handler may reconcile an ambiguous response; a successful result must describe the applied edit.
   if (!result.isError) assert.equal(toolData(result).memo, args.memo);
   assert.equal(harness.fake.budget().transactions.find((row) => row.id === "fake-import").memo, args.memo);
   assert.equal(harness.fake.writes().length, 1);
@@ -106,7 +105,6 @@ test("preview tokens cannot cross authenticated sessions or budgets and are sing
   assert.equal((await otherSession.call("update_transaction", { ...args, previewToken, confirmed: true })).isError, true);
   assert.equal((await first.call("update_transaction", { ...args, budgetId: "fake-budget-b", previewToken, confirmed: true })).isError, true);
   assert.equal(fake.writes().length, 0);
-  // A rejected scope use may consume the token; obtain a fresh preview for a valid write.
   const fresh = await first.preview("update_transaction", args);
   assertToolOk(await first.call("update_transaction", { ...args, previewToken: fresh.previewToken, confirmed: true }));
   assert.equal((await first.call("update_transaction", { ...args, previewToken: fresh.previewToken, confirmed: true })).isError, true);
@@ -146,7 +144,6 @@ test("undo refuses to overwrite a user's later edit while an uncontested undo re
   assert.ok(entry?.undoable);
   harness.fake.mutateTransaction("fake-import", { memo: "Synthetic later user edit" });
   const args = { entryId: entry.id };
-  // Conflict can be discovered during preview or during execution, both must avoid restoration.
   const preview = await harness.call("preview_write_tool", { tool_name: "undo_operation", input: args });
   const writesBefore = harness.fake.writes().length;
   if (!preview.isError) {

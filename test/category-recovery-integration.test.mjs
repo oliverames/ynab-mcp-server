@@ -1,4 +1,3 @@
-// Synthetic MCP -> SDK -> real loopback HTTP -> file journal recovery fixtures.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -7,9 +6,6 @@ import { join } from "node:path";
 import { createMcpHarness, assertToolOk, toolData } from "./support/mcp-harness.mjs";
 import { FakeYnabHttpServer, syntheticBudget } from "./support/fake-ynab.mjs";
 
-// The injected timeout never responds, so a generous synthetic deadline still
-// exercises production abort/reconciliation without timing out ordinary reads
-// when the host is under contention.
 process.env.YNAB_HTTP_TIMEOUT_MS = "5000";
 
 const move = {
@@ -18,8 +14,6 @@ const move = {
 const categoryPath = (id) => `/months/2026-10-01/categories/${id}`;
 const category = (fake, id) => fake.budget().month_categories["2026-10-01"].find((row) => row.id === id);
 
-// "current" budget months resolve from the real clock, but the synthetic budget
-// lives in October 2026. Pin Date to it so these tests do not expire each month.
 const FIXTURE_NOW = Date.parse("2026-10-15T12:00:00Z");
 const pinFixtureMonth = (t) => t.mock.timers.enable({ apis: ["Date"], now: FIXTURE_NOW });
 

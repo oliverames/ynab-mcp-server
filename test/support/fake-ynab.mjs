@@ -1,5 +1,3 @@
-// Stateful, synthetic-only HTTP double. All IDs and tokens in this module are fake.
-// It intentionally uses a real loopback socket so SDK response/body failures are exercised.
 import { createServer } from "node:http";
 
 const copy = (value) => structuredClone(value);
@@ -55,7 +53,6 @@ export class FakeYnabHttpServer {
     if (this.http.listening) await new Promise((resolve, reject) => this.http.close((error) => error ? reject(error) : resolve()));
   }
 
-  // Runs only after the production secureFetch URL check and token injection.
   fetch = (input, init = {}) => {
     const url = new URL(String(input));
     if (url.origin !== "https://api.ynab.com" || !url.pathname.startsWith("/v1/")) {
@@ -92,10 +89,8 @@ export class FakeYnabHttpServer {
 
   fail(response, fault) {
     if (fault.mode === "timeout") {
-      // The client aborts by its own production deadline after the operation was applied.
       return;
     } else if (fault.mode === "body-disconnect") {
-      // Headers arrive successfully; the truncated declared body rejects in the SDK read path.
       response.writeHead(200, { "content-type": "application/json", "content-length": "10000", connection: "close" });
       response.flushHeaders();
       response.write('{"data":');
@@ -127,7 +122,6 @@ export class FakeYnabHttpServer {
     const routed = this.route(tenant, url, method, body, fault?.applyLimit);
     trace.applied = routed.applied ?? false;
     if (fault?.mode === "persist-drift") {
-      // Return the original successful response, but independently change storage before readback.
       const returned = routed.body?.data?.transaction ?? routed.body?.data?.transactions?.[0];
       const id = fault.transactionId ?? returned?.id;
       const budget = tenant.budgets.find((item) => item.transactions.some((row) => row.id === id));

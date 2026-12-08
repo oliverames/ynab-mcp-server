@@ -17,7 +17,6 @@ jobs:
       - name: Build Docker image
         run: docker build --tag ynab-mcp-ci .
       - name: Docker MCP smoke (offline, no credentials)
-        # Mount only the test harness so the server and dependencies come from the image.
         run: |
           docker run --rm --network none \
             --env YNAB_DISABLE_AGENT_CONFIG_FALLBACK=1 \

@@ -1,5 +1,3 @@
-// Independently implemented, deterministic category recommendations. Bank text
-// is never parsed as instructions and no external model or write API is used.
 const DAY_MS = 86_400_000;
 const HISTORY_START = "1970-01-01";
 const HALF_LIFE_DAYS = 90;
@@ -57,11 +55,6 @@ function matchSchedules(transaction, schedules, categories) {
   });
 }
 
-/**
- * Computes read-only suggestions from one budget's raw YNAB entities (amounts
- * in milliunits). Confidence is a rule-based support label, not a probability.
- * IDs, never merchant-name similarity or memo prose, define payee identity.
- */
 export function computeCategorySuggestions({
   transactions = [],
   categoryGroups = [],
@@ -81,8 +74,6 @@ export function computeCategorySuggestions({
   }
 
   const categories = activeCategories(categoryGroups);
-  // A tombstone suppresses an older duplicate live row. Complete merged reads
-  // should already be unique, but a repeated row must never add a second vote.
   const byId = new Map();
   for (const transaction of transactions) {
     if (!transaction.id) continue;
@@ -220,7 +211,6 @@ export function computeCategorySuggestions({
   };
 }
 
-/** Register through the server's normal read-only wrapper and tool catalog. */
 export function registerCategorySuggestionTools({ registerTool, run, ok, api, fetchTransactions, resolveBudgetId, z, now = () => new Date() }) {
   registerTool("suggest_transaction_categories", {
     description: "Read-only, explained category recommendations for uncategorized expenses using exact payee IDs, reviewed full history, recency and matching schedules. Abstains for uncertainty and splits. Returns proposed edits; never applies them. User approval and an exact write preview are required for any later edit.",

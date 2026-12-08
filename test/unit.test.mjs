@@ -1,12 +1,9 @@
-// Offline unit tests for the pure helpers exported by index.js.
-// No YNAB credentials or network access required.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 process.env.YNAB_MCP_NO_AUTOSTART = "1";
 process.env.YNAB_DISABLE_AGENT_CONFIG_FALLBACK = "1";
 process.env.YNAB_API_TOKEN = "unit-test-token";
-// Mocked HTTP calls must not wait on the wall-clock API rate limiter.
 process.env.YNAB_RATE_LIMIT_PER_HOUR = "0";
 delete process.env.YNAB_BUDGET_ID;
 
@@ -55,7 +52,6 @@ const {
 } = await import("../index.js");
 const { createYnabServer, createFsJournal } = await import("../index.js");
 
-// Authorized synthetic test writes use the same preview/approval gate as MCP callers.
 async function invokeApprovedWrite(instance, name, input) {
   const preview = await instance.internals.invokeRegisteredTool("preview_write_tool", { tool_name: name, input });
   if (preview.isError) return preview;
@@ -261,7 +257,6 @@ test("inline tables keep quoted commas intact and reject nested values", () => {
   ].join("\n"));
   assert.equal(sections["mcp_servers.ynab.env.YNAB_API_TOKEN"].VALUE, "a,b#c");
 
-  // Nested or malformed tables stay opaque strings instead of crashing.
   const opaque = parseSimpleTomlSections([
     "[mcp_servers.x]",
     "env = { outer = { inner = 1 } }",
@@ -281,7 +276,6 @@ test("createFsJournal persists entries atomically and reads them back", async (t
   const journal = createFsJournal(journalPath);
   await journal.persist([{ id: "e1" }, { id: "e2" }]);
   assert.deepEqual(await journal.read(), [{ id: "e1" }, { id: "e2" }]);
-  // The staging file must not survive a completed persist.
   assert.equal(existsSync(`${journalPath}.tmp`), false);
 });
 
@@ -341,7 +335,6 @@ test("withWriteGateDescription appends the gate note exactly once", () => {
 });
 
 test("verifyBulkTransactionUpdates verifies a batch with a single list refetch", async (t) => {
-  // Freeze the window calculation only, leaving the shared rate limiter clock real.
   t.mock.method(Date, "now", () => Date.parse("2026-06-15T12:00:00Z"), { times: 1 });
   const requests = [];
   const listTransactions = [
@@ -370,14 +363,11 @@ test("verifyBulkTransactionUpdates verifies a batch with a single list refetch",
   assert.deepEqual(verification.failed, []);
   assert.equal(verified.length, 2);
   assert.equal(verified[0].approved, true);
-  // The whole batch must be verified with exactly one list request —
-  // one GET per transaction starves the shared YNAB rate budget.
   assert.equal(requests.length, 1);
   assert.match(requests[0], /\/plans\/plan-1\/transactions\?since_date=2026-06-01/);
 });
 
 test("verifyBulkTransactionUpdates bounds the refetch when no row carries a date", async (t) => {
-  // Freeze the window calculation only, leaving the shared rate limiter clock real.
   t.mock.method(Date, "now", () => Date.parse("2026-09-09T12:00:00Z"), { times: 1 });
   const requests = [];
   const realFetch = globalThis.fetch;
@@ -392,9 +382,6 @@ test("verifyBulkTransactionUpdates bounds the refetch when no row carries a date
   };
   t.after(() => { globalThis.fetch = realFetch; });
 
-  // An approval-style batch ({ id, approved } only) whose PATCH response
-  // omitted transactions must still produce one windowed list refetch rather
-  // than falling straight into one GET per transaction.
   const { verification } = await verifyBulkTransactionUpdates("plan-1", [{ id: "t1", approved: true }]);
 
   assert.equal(verification.failed.length, 0);
@@ -403,7 +390,6 @@ test("verifyBulkTransactionUpdates bounds the refetch when no row carries a date
 });
 
 test("verifyBulkTransactionUpdates clamps old rows and refetches only missing rows", async (t) => {
-  // Freeze the window calculation only, leaving the shared rate limiter clock real.
   t.mock.method(Date, "now", () => Date.parse("2026-09-09T12:00:00Z"), { times: 1 });
   const rows = [
     { id: "old", date: "2026-06-10", approved: true, amount: -1000, deleted: false },
@@ -435,22 +421,18 @@ test("verifyBulkTransactionUpdates clamps old rows and refetches only missing ro
 });
 
 test("parseToolExecuteInput validates against the target tool schema", () => {
-  // Valid input passes through with defaults/stripping applied.
   assert.deepEqual(
     parseToolExecuteInput("review_unapproved", { summary: true }),
     { summary: true },
   );
-  // Missing required field is rejected with a descriptive error.
   assert.throws(
     () => parseToolExecuteInput("get_account", { budgetId: "b" }),
     /Invalid input for get_account: accountId/,
   );
-  // Wrong type is rejected.
   assert.throws(
     () => parseToolExecuteInput("review_unapproved", { summary: "yes" }),
     /Invalid input for review_unapproved: summary/,
   );
-  // Tools without an input schema accept any object.
   assert.deepEqual(parseToolExecuteInput("get_user", undefined), {});
 });
 
@@ -476,8 +458,6 @@ test("invokeRegisteredTool cannot reach write tools when writes are disabled", a
   const instance = createYnabServer({ hasCredentials: true, writesEnabled: false, journal: null });
   assert.equal(await instance.internals.invokeRegisteredTool("delete_transaction", {}), null);
 });
-
-// --- v4.0 helpers ---
 
 test("beforeFieldsForUpdate captures only the requested fields' before-values", () => {
   const before = { category_id: "old-cat", approved: false, memo: "old memo", payee_id: "p1" };
@@ -557,12 +537,10 @@ test("buildTransactionsCsv neutralizes formula-leading text cells but keeps nume
     },
   ]);
   const cells = csv.split("\n")[1].split(",");
-  // Free-text columns are guarded with a leading apostrophe.
   assert.equal(cells[2], "'=cmd|'/c'!A0");
   assert.equal(cells[3], "'+SUM(A1)");
   assert.equal(cells[4], "'@x");
   assert.equal(cells[5], "'-1+1");
-  // Date, amount, and id must stay byte-exact for programmatic consumers.
   assert.equal(cells[0], "2026-06-01");
   assert.equal(cells[1], "-12.34");
   assert.equal(cells[9], "t1");
@@ -586,8 +564,6 @@ test("currentBudgetMonth is the first of the current month", () => {
   assert.match(currentBudgetMonth(), /^\d{4}-\d{2}-01$/);
 });
 
-// --- v5.2 connector-finding fixes ---
-
 test("buildUnapprovedPayeeGroups reports every category a group spans", () => {
   const txns = [
     { id: "t1", payee_name: "Venmo", amount: -20, category_name: "🏖️ Cuttyhunk", flags: [] },
@@ -596,7 +572,6 @@ test("buildUnapprovedPayeeGroups reports every category a group spans", () => {
     { id: "t4", payee_name: "Venmo", amount: -10, category_name: "🚲 eBike", flags: [] },
   ];
   const [group] = buildUnapprovedPayeeGroups(txns, { summary: true });
-  // The first row's category must not stand in for the whole group.
   assert.equal(group.category_name, null);
   assert.equal(group.mixed_categories, true);
   assert.deepEqual(group.category_names, ["🏖️ Cuttyhunk", "🚲 eBike"]);
@@ -672,7 +647,6 @@ test("summarizeApprovalChanges separates newly approved from already approved", 
     ["t1", { approved: false }],
     ["t2", { approved: true }],
     ["t3", { approved: true }],
-    // t4 has no before-state (importId row whose refetch failed)
   ]);
   const verified = [
     { id: "t1", approved: true },
@@ -712,10 +686,8 @@ test("decodeHtmlEntities decodes named and numeric references only", () => {
   assert.equal(decodeHtmlEntities("B&amp;H Photo Video"), "B&H Photo Video");
   assert.equal(decodeHtmlEntities("Ben &amp; Jerry&#39;s"), "Ben & Jerry's");
   assert.equal(decodeHtmlEntities("Caf&eacute; &#x2014; Montpelier"), "Café — Montpelier");
-  // Bare ampersands and unknown entities are left exactly as they are.
   assert.equal(decodeHtmlEntities("AT&T"), "AT&T");
   assert.equal(decodeHtmlEntities("Tom &notanentity; Co"), "Tom &notanentity; Co");
-  // Lone surrogates would break JSON serialization; leave them encoded.
   assert.equal(decodeHtmlEntities("&#xD800;"), "&#xD800;");
   assert.equal(decodeHtmlEntities(null), null);
   assert.equal(decodeHtmlEntities(42), 42);
@@ -769,7 +741,6 @@ const CATEGORY_GROUPS = [
 ];
 
 test("matchCategoriesByQuery ORs multi-word queries instead of failing them", () => {
-  // "gym fitness membership" previously matched nothing; each word is tried.
   const ids = matchCategoriesByQuery(CATEGORY_GROUPS, "gym fitness membership").map((m) => m.category.id);
   assert.deepEqual(ids.slice().sort(), ["c1", "c4"]);
   const gmcf = matchCategoriesByQuery(CATEGORY_GROUPS, "gym fitness membership")
@@ -806,8 +777,6 @@ test("matchCategoriesByQuery matches across entity escaping and empty queries", 
   assert.deepEqual(matchCategoriesByQuery(groups, "   "), []);
 });
 
-// --- Config parsing and field-length limits ---
-
 test("envNumber falls back and warns for unparseable and out-of-range values", () => {
   const warnings = [];
   const originalWarn = console.warn;
@@ -822,8 +791,6 @@ test("envNumber falls back and warns for unparseable and out-of-range values", (
     process.env.YNAB_UNIT_TEST_NUMBER = "7";
     assert.equal(envNumber("YNAB_UNIT_TEST_NUMBER", 42), 7);
 
-    // Zero is a documented setting for the timeout and retry knobs, so the
-    // default min of 0 must accept it without a warning.
     process.env.YNAB_UNIT_TEST_NUMBER = "0";
     assert.equal(envNumber("YNAB_UNIT_TEST_NUMBER", 42), 0);
 
@@ -843,7 +810,6 @@ test("write tool schemas enforce YNAB's documented field lengths", () => {
   const instance = createYnabServer({ hasCredentials: true, writesEnabled: true, journal: null });
   const parse = (name, input) => instance.internals.parseToolExecuteInput(name, { ...input, previewToken: "synthetic-schema-token", confirmed: true });
 
-  // Category group name: YNAB caps SaveCategoryGroup.name at 50.
   parse("create_category_group", { name: "g".repeat(50) });
   assert.throws(
     () => parse("create_category_group", { name: "g".repeat(51) }),
@@ -854,14 +820,12 @@ test("write tool schemas enforce YNAB's documented field lengths", () => {
     /Invalid input for update_category_group: name/,
   );
 
-  // Payee resource name: PostPayee and SavePayee cap name at 500.
   parse("create_payee", { name: "p".repeat(500) });
   assert.throws(
     () => parse("create_payee", { name: "p".repeat(501) }),
     /Invalid input for create_payee: name/,
   );
 
-  // Transaction payee_name is capped at 200, not 500, by the same API.
   assert.throws(
     () => parse("create_transaction", {
       accountId: "a1", date: "2026-08-26", amount: -1, payeeName: "p".repeat(201),
@@ -869,7 +833,6 @@ test("write tool schemas enforce YNAB's documented field lengths", () => {
     /Invalid input for create_transaction: payeeName/,
   );
 
-  // Memo: SaveTransaction.memo is capped at 500.
   parse("create_transaction", {
     accountId: "a1", date: "2026-08-26", amount: -1, memo: "m".repeat(500),
   });
@@ -884,8 +847,6 @@ test("write tool schemas enforce YNAB's documented field lengths", () => {
     /Invalid input for update_transaction: memo/,
   );
 });
-
-// --- search_transactions and transfer convenience (2026-09-14) ---
 
 const searchRows = [
   { id: "t1", date: "2026-09-01", amount: -45.2, payee_name: "Chase Card", memo: "September payment", import_payee_name_original: "CHASE CREDIT CRD AUTOPAY", account_name: "Checking", category_name: null, deleted: false },
@@ -908,14 +869,12 @@ test("transactionMatchesSearch matches amounts on absolute value with half-cent 
   assert.equal(transactionMatchesSearch(searchRows[1], { amount: 12.34 }), true);
   assert.equal(transactionMatchesSearch(searchRows[2], { amount: -12.34 }), true);
   assert.equal(transactionMatchesSearch(searchRows[1], { amount: 12.35 }), false);
-  // Amount and query combine with AND.
   assert.equal(transactionMatchesSearch(searchRows[1], { amount: 12.34, query: "refund" }), false);
   assert.equal(transactionMatchesSearch(searchRows[2], { amount: 12.34, query: "refund" }), true);
 });
 
 test("searchTransactionsPage skips deleted rows, sorts newest-first, and paginates", () => {
   const all = searchTransactionsPage(searchRows, { query: "e", limit: 2 });
-  // t1 (Chase), t2 (River), t3 (Refund), t4 (Store) all match; t5 is deleted.
   assert.equal(all.total_matches, 4);
   assert.equal(all.returned, 2);
   assert.deepEqual(all.transactions.map((t) => t.id), ["t4", "t3"]);
@@ -942,7 +901,6 @@ test("findTransferAccount resolves by id, exact name, or unique partial name", (
   assert.equal(findTransferAccount(accounts, { transferToAccountId: "a-visa" }).transfer_payee_id, "tp-visa");
   assert.equal(findTransferAccount(accounts, { transferToAccountName: "checking" }).id, "a-check");
   assert.equal(findTransferAccount(accounts, { transferToAccountName: "sapphire" }).id, "a-visa");
-  // Exact match wins over a partial match on another account.
   assert.equal(findTransferAccount(accounts, { transferToAccountName: "Chase Freedom" }).id, "a-amex");
 });
 
@@ -1044,7 +1002,6 @@ test("create_transactions resolves one account list per batch stage and rejects 
   ] });
   assert.equal(bad.isError, true);
   assert.match(bad.content[0].text, /do not pass payeeId or payeeName/);
-  // No write reached YNAB for the rejected batch.
   assert.equal(calls.filter((c) => c.method === "POST").length, 1);
 });
 
@@ -1115,7 +1072,6 @@ test("tool-execute validation names the accepted arguments so a wrong key is sel
     () => parseToolExecuteInput("search_transactions", { query: "x", limit: 501 }),
     /Invalid input for search_transactions: limit/,
   );
-  // The transfer fields are part of both create schemas.
   const instance = createYnabServer({ hasCredentials: true, writesEnabled: true, journal: null });
   const parse = (name, input) => instance.internals.parseToolExecuteInput(name, { ...input, previewToken: "synthetic-schema-token", confirmed: true });
   assert.deepEqual(
@@ -1127,8 +1083,6 @@ test("tool-execute validation names the accepted arguments so a wrong key is sel
     "b",
   );
 });
-
-// --- 5.4.0: goal_frequency, row caps, review degrade, instructions ---
 
 test("goalFrequencyMismatch enforces YNAB 1.86 recurring-target rules", () => {
   assert.equal(goalFrequencyMismatch({ goalFrequency: undefined }), null);
@@ -1171,10 +1125,8 @@ test("reviewResponseMode steps full -> compact -> summary past the cap and never
   const sm = reviewResponseMode({ count: 801 });
   assert.equal(sm.mode, "summary");
   assert.equal(sm.summary, true);
-  // compact requested stays compact until the summary threshold
   assert.equal(reviewResponseMode({ compact: true, count: 500 }).mode, "compact");
   assert.equal(reviewResponseMode({ compact: true, count: 900 }).mode, "summary");
-  // summary requested is left alone; raising the cap restores detail
   assert.equal(reviewResponseMode({ summary: true, count: 5 }).mode, "summary");
   assert.equal(reviewResponseMode({ count: 900, maxTransactions: 1000 }).mode, "full");
 });
@@ -1201,7 +1153,6 @@ test("get_transactions returns a bare array under the cap and a paged object abo
   const under = JSON.parse((await instance.internals.invokeRegisteredTool("get_transactions", { limit: 2000 })).content[0].text);
   assert.equal(under.returned, 502, "explicit limit always returns the paged object");
 
-  // Delta requests are never capped and keep their { transactions, server_knowledge } shape.
   globalThis.fetch = async () => new Response(JSON.stringify({ data: { transactions: rows, server_knowledge: 99 } }), { status: 200, headers: { "content-type": "application/json" } });
   const delta = JSON.parse((await instance.internals.invokeRegisteredTool("get_transactions", { lastKnowledgeOfServer: 5 })).content[0].text);
   assert.equal(delta.transactions.length, 502);

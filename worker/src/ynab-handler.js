@@ -1,9 +1,3 @@
-// Default (non-API) handler for the OAuthProvider: landing, consent,
-// the upstream YNAB OAuth dance, privacy, and data deletion.
-// Consent and upstream state use high-entropy, one-time server-side records
-// with 10-minute TTLs and keyed hashes. They do not depend on browser cookies,
-// because embedded OAuth browsers do not reliably preserve them.
-
 import { Hono } from "hono";
 import {
   buildYnabAuthorizeUrl,
@@ -82,14 +76,9 @@ function formActionSources(urls) {
       if (url.protocol === "https:" || url.protocol === "http:") {
         sources.add(url.origin);
       } else if (!unsafeSchemes.has(url.protocol)) {
-        // Native OAuth callbacks have no web origin. CSP represents them as a
-        // scheme source, and Safari checks the form's redirect chain against
-        // `form-action`. Omitting this left the successful POST on screen,
-        // then made a second tap replay the already-consumed confirmation.
         sources.add(url.protocol);
       }
     } catch {
-      // Non-URL labels, such as the deletion flow description, stay self-only.
     }
   }
   return [...sources].join(" ");
@@ -166,8 +155,6 @@ function storedCallbackUri(c, record) {
   if (Object.hasOwn(record, "callbackUri")) {
     return record.callbackUri === expected ? record.callbackUri : null;
   }
-  // Deploys may leave existing ten-minute upstream states in flight. Their
-  // callback was always the old origin; newly bound records require the URI.
   return !Object.hasOwn(record, "connectorOrigin") && origin === LEGACY_CONNECTOR_ORIGIN
     ? expected
     : null;
@@ -177,15 +164,8 @@ function isSameOriginPost(c) {
   const expectedOrigin = canonicalOrigin(c);
   const origin = c.req.header("Origin");
 
-  // Browsers normally send Origin on form POSTs. If one is present, it is
-  // authoritative: never let other request metadata override a mismatch or
-  // an opaque `Origin: null` value.
   if (origin !== undefined) return origin === expectedOrigin;
 
-  // Some embedded OAuth browsers omit Origin for a same-origin document
-  // navigation. Fetch Metadata headers are browser-controlled (page scripts
-  // cannot set them), and the same-origin referrer is emitted because these
-  // HTML responses use Referrer-Policy: same-origin.
   if (c.req.header("Sec-Fetch-Site") !== "same-origin") return false;
   if (c.req.header("Sec-Fetch-Mode") !== "navigate") return false;
   if (c.req.header("Sec-Fetch-Dest") !== "document") return false;
@@ -232,7 +212,6 @@ app.get("/assets/icon.png", (c) => worksWithYnabAsset(c, {
   contentType: "image/png",
   sha256: CONNECTOR_ICON_PNG_SHA256,
 }));
-// Keep the former path as an exact alias so existing host records do not break.
 app.get("/assets/ynab-app-icon.png", (c) => worksWithYnabAsset(c, {
   body: CONNECTOR_ICON_PNG,
   contentType: "image/png",
@@ -320,9 +299,6 @@ app.get("/icon-192.png", (c) => worksWithYnabAsset(c, {
   contentType: "image/png",
   sha256: CONNECTOR_FAVICON_256_PNG_SHA256,
 }));
-// Claude draws custom connector icons from Google's favicon service for the
-// registrable domain, which only knows domains Google has crawled. Without an
-// origin robots.txt, Cloudflare serves its comment-only managed file.
 app.get("/robots.txt", (c) => {
   c.header("Cache-Control", "public, max-age=3600");
   return c.text(`User-agent: *\nAllow: /\nDisallow: /mcp\nDisallow: /sse\nDisallow: /authorize\nDisallow: /token\nDisallow: /register\nDisallow: /callback\n\nSitemap: ${pageOptions(c).origin}/sitemap.xml\n`);
@@ -345,8 +321,6 @@ app.get("/delete", async (c) => html(
   200,
   { formActionUrls: ["https://app.ynab.com"] }
 ));
-
-// --- MCP-client-facing consent ---
 
 app.get("/authorize", async (c) => {
   let oauthReqInfo;
@@ -414,12 +388,10 @@ app.post("/authorize", async (c) => {
     clientName: storedConsent.clientName,
     redirectUri: storedConsent.redirectUri,
     writesEnabled: form.writes === "1",
-    // Read-only YNAB scope unless the user opted into writes.
     readOnly: form.writes !== "1",
   });
 });
 
-// Deletion proves ownership with a read-only YNAB sign-in, then purges.
 app.post("/delete", async (c) => {
   if (!isSameOriginPost(c)) {
     return html(c, errorPage(c, "Deletion forms must be submitted from the same connector origin."), 403);
@@ -460,8 +432,6 @@ async function startYnabDance(c, stateRecord) {
     readOnly: stateRecord.readOnly,
   }));
 }
-
-// --- YNAB redirects back here ---
 
 app.get("/callback", async (c) => {
   const code = c.req.query("code");
@@ -613,8 +583,6 @@ export async function persistTokensAndAuthorize(env, { record, tokens, ynabUserI
   if (!record?.oauthReqInfo?.clientId || typeof record.writesEnabled !== "boolean" || !Number.isInteger(record.credentialGeneration)) {
     throw new Error("Authorization client and access scope are required");
   }
-  // Each final consent owns its credential. Another client, a reconnect, or
-  // a failed callback can never replace an existing grant's upstream token.
   const binding = {
     credentialVersion: 2,
     credentialId: randomToken(24),
@@ -635,26 +603,15 @@ export async function persistTokensAndAuthorize(env, { record, tokens, ynabUserI
       userId: ynabUserId,
       metadata: { authorizedAt: new Date().toISOString(), credentialId: binding.credentialId },
       scope: record.writesEnabled ? ["read", "write"] : ["read"],
-      // Props are encrypted into the grant and surface as this.props in the
-      // MCP agent. Tokens rotate in the private credential Durable Object;
-      // props bind identity, client, consent credential, and write choice.
       props: binding,
-      // The provider's default replacement spans all resources in shared KV.
-      // Capture and replace only grants for this exact issuer/resource instead.
       revokeExistingGrants: false,
     });
-    // Deletion may have happened while the OAuth provider awaited KV. Never
-    // redirect a client to a grant whose credential was concurrently removed.
     const exists = await credentialStoreRequest(env, ynabUserId, "/exists", { binding });
     if (!exists.ok) throw new Error("Authorization changed concurrently; start again");
     await revokeCapturedGrants(env.OAUTH_PROVIDER, ynabUserId, priorGrantIds);
     return result;
   } catch (error) {
-    // Rollback touches only this callback's unique credential. No prior
-    // consent record is restored, overwritten, or deleted.
     await credentialStoreRequest(env, ynabUserId, "/remove", { binding });
-    // Best effort provider cleanup is scoped to this exact consent. KV listing
-    // is eventually consistent; missing credentials still block API access.
     try {
       if (typeof env.OAUTH_PROVIDER.listUserGrants === "function") {
         let cursor;
@@ -674,8 +631,6 @@ export async function persistTokensAndAuthorize(env, { record, tokens, ynabUserI
 export async function deleteUserCredentials(env, ynabUserId) {
   const removed = await credentialStoreRequest(env, ynabUserId, "/delete-all", {});
   if (!removed.ok) throw new Error("Could not delete isolated credentials");
-  // Existing pre-v2 records cannot safely be assigned to a grant. Keep them
-  // inaccessible until this ownership-verified deletion removes them too.
   await env.OAUTH_KV.delete(tokenRecordKey(ynabUserId));
   await env.OAUTH_KV.delete(undoJournalKey(ynabUserId));
 }

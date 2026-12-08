@@ -14,8 +14,6 @@ async function interactiveApproval({ input, output, toolName }) {
   finally { prompt.close(); }
 }
 
-// Live scripts use the default interactive prompt. requestApproval is a
-// dependency-injection seam for synthetic tests, never an environment grant.
 export function createApprovedToolCall(client, { input = process.stdin, output = process.stdout, requestApproval } = {}) {
   let catalog;
   async function tools() {

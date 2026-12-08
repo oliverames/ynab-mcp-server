@@ -3,8 +3,6 @@ export const LEGACY_CONNECTOR_ORIGIN = "https://ynab.amesvt.com";
 
 export function transientStateMatchesOrigin(value, expectedOrigin, legacyOrigin) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  // Only records written before origin binding may omit the field. An
-  // explicitly malformed field must never fall back to the legacy origin.
   const origin = Object.hasOwn(value, "connectorOrigin")
     ? value.connectorOrigin
     : legacyOrigin;
@@ -20,8 +18,6 @@ function isOrigin(value) {
   }
 }
 
-// Shared with the Durable Object and tests so origin checks and the one-time
-// removal happen in the same production transaction, never in a KV read/delete.
 export async function consumeTransientRecord(storage, binding) {
   const { expectedOrigin, legacyOrigin } = binding ?? {};
   if (!isOrigin(expectedOrigin) || legacyOrigin !== LEGACY_CONNECTOR_ORIGIN) {
@@ -40,8 +36,6 @@ export async function consumeTransientRecord(storage, binding) {
     await txn.delete("record");
     return { status: 200, value: current.value };
   });
-  // A request to the wrong domain must leave the original state and alarm
-  // usable until its original ten-minute deadline.
   if (result.status === 200 || result.status === 410) await storage.deleteAlarm();
   return result.status === 200
     ? Response.json(result.value)

@@ -3,15 +3,6 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// 1Password storage for the hosted smoke check's consent grant. One API
-// Credential item holds the refresh token (`credential`), the public OAuth
-// `client_id` it belongs to, the MCP endpoint it was issued for, and the
-// consent date. Secrets move over stdin as a JSON item template, never as
-// command-line arguments, so they cannot show up in a process listing. The
-// template is a mode 0600 file in a private temp directory that is removed
-// as soon as op returns (op only reads stdin from a true pipe, which a Node
-// child process does not provide).
-
 export const DEFAULT_OP_VAULT = "Development";
 export const DEFAULT_OP_ITEM = "YNAB MCP hosted smoke token";
 
@@ -97,8 +88,6 @@ export function createOpTokenStore({ run = runOp, vault = DEFAULT_OP_VAULT, titl
       };
     },
 
-    // Creates the item on first use, otherwise edits it in place. Passing
-    // `consentedAt` marks a fresh consent; a rotation write-back leaves it alone.
     async save({ refreshToken, clientId, mcpUrl, consentedAt }) {
       const item = await getItem();
       if (!item) {

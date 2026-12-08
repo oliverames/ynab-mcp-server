@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Scripted agent tool trajectories, not a paid model benchmark or a claim of model robustness.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";

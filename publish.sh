@@ -11,9 +11,6 @@ fi
 
 cd "$DEV_DIR"
 
-# Catch source, documentation, and Worker failures before touching version
-# files. This prevents a failed validation followed by a retry from consuming
-# another immutable npm version.
 npm run test:unit
 npm run test:safety
 npm run smoke:list-tools
@@ -21,7 +18,6 @@ npm test --prefix worker
 npm exec --prefix worker -- wrangler deploy --dry-run --config worker/wrangler.jsonc --outdir /tmp/ynab-worker-release-check
 npm run release:check
 
-# Bump version
 NEW_VERSION=$(node -e "
   const pkg = JSON.parse(require('fs').readFileSync('package.json','utf8'));
   const [maj,min,pat] = pkg.version.split('.').map(Number);
@@ -78,11 +74,9 @@ npm run sync:plugin
 npm run release:check
 npm run build:mcpb
 
-# Verify publish contents
 echo "Verifying publish contents..."
 npm pack --dry-run 2>&1
 
-# Publish to npm
 echo ""
 PACKAGE_NAME=$(node -e "console.log(JSON.parse(require('fs').readFileSync('package.json','utf8')).name)")
 echo "Publishing $PACKAGE_NAME@$NEW_VERSION..."

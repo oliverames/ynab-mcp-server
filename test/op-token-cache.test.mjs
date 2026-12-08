@@ -90,7 +90,6 @@ test("YNAB_OP_CACHE=0 and Windows disable reads and writes", (t) => {
   }
 });
 
-// The server resolves YNAB_OP_PATH at startup, so exercise real processes with a fake `op`.
 function fakeOp(root, { token = TOKEN } = {}) {
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });
@@ -128,7 +127,6 @@ test("separate server processes share one `op read` and never print the token", 
   assert.match(second.data.credential_source_label, /short-lived local cache/);
   assert.equal(op.calls(), 1, "the second process used the cache");
   assert.doesNotMatch(first.text + second.text, new RegExp(TOKEN));
-  // Staleness is judged from the file, so aging it forces a fresh read.
   const file = cacheFile(directory);
   writeFileSync(file, JSON.stringify({ version: 1, fetchedAt: Date.now() - OP_TOKEN_CACHE_TTL_MS - 1000, token: "stale-token" }), { mode: 0o600 });
   const third = await authStatus(options);

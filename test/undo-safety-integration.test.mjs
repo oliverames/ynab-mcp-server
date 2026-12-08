@@ -1,5 +1,3 @@
-// Regression fixtures for independently reviewed undo safety findings.
-// Every financial row, token and HTTP request here is synthetic and loopback-only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";

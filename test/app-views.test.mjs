@@ -51,7 +51,6 @@ test("view sources never build HTML from data, load remote code or call a write 
     assert.doesNotMatch(own, /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write|srcdoc|eval\s*\(|new Function)\b/);
     assert.doesNotMatch(own, /(?:src|href)\s*=\s*["']https?:|@import|url\(\s*["']?https?:/);
     assert.doesNotMatch(own, /\bfetch\s*\(|XMLHttpRequest|WebSocket/);
-    // The only tool a view may call itself is the read-only get_month (month navigation).
     const calls = [...own.matchAll(/callServerTool\(\{\s*name:\s*"([^"]+)"/g)].map((m) => m[1]);
     assert.deepEqual(calls.filter((name) => name !== "get_month"), []);
     const html = buildViewHtml(uri);

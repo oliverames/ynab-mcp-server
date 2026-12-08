@@ -1,5 +1,3 @@
-// Sentry reporting must never carry financial data. These tests run the real
-// @sentry/node client against a loopback DSN and inspect the raw envelopes.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
@@ -20,7 +18,6 @@ delete process.env.YNAB_OP_PATH;
 const reporting = await import("../lib/error-reporting.mjs");
 const { createYnabServer } = await import("../index.js");
 
-// Synthetic financial strings that must never appear in an envelope.
 const PAYEE = "Synthetic Payee Sentinel";
 const MEMO = "synthetic memo sentinel 4417";
 const AMOUNT = "123.45";
@@ -84,8 +81,6 @@ test("frame-shaped lines inside an error message never become stack frames", () 
   }
   assert.match(safe.stack, /\n\s+at /);
 
-  // scrubEvent drops frames that do not look like code locations, even when
-  // a frame-shaped message line reached the SDK's stack parser.
   const event = reporting.scrubEvent({ exception: { values: [{ type: "Error", value: "x", stacktrace: { frames: [
     { filename: "/Users/x/secret.js", function: "?", lineno: 1 },
     { filename: "app:///index.js", function: `${PAYEE} memo`, lineno: 2 },
@@ -106,7 +101,6 @@ test("frame paths are package-relative or reduced to a basename on every platfor
   assert.equal(reporting.relativeFramePath(new URL("../index.js", import.meta.url).pathname), "app:///index.js");
   assert.equal(reporting.relativeFramePath("node:internal/process/task_queues"), "node:internal/process/task_queues");
 
-  // A Windows path outside the package does not survive as a frame at all.
   const event = reporting.scrubEvent({ exception: { values: [{ type: "Error", value: "x", stacktrace: { frames: [
     { filename: "C:\\Users\\someone\\secret.js", function: "f" },
   ] } }] } });
@@ -115,7 +109,6 @@ test("frame paths are package-relative or reduced to a basename on every platfor
 
 test("a failed tool call reaches Sentry with its tool name and no financial data", async () => {
   assert.equal(enabled, true, "initErrorReporting did not enable Sentry");
-  // A YNAB error response whose detail echoes user data back.
   const fetchImpl = async () => new Response(JSON.stringify({ error: { id: "404.2", name: "resource_not_found", detail: `${PAYEE} ${MEMO} ${AMOUNT}` } }), { status: 404, headers: { "content-type": "application/json" } });
   const instance = createYnabServer({
     getAccessToken: async () => "fake-token-a",

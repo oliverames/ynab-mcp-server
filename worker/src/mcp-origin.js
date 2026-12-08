@@ -1,7 +1,3 @@
-// MCP streamable HTTP endpoints must reject untrusted browser Origins before
-// they reach the OAuth provider. Requests without Origin are native/server
-// clients and remain valid under the MCP transport specification.
-
 const MCP_ENDPOINTS = new Set(["/mcp", "/sse"]);
 
 function configuredOrigin(value) {

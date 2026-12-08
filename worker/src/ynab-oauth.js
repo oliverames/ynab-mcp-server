@@ -1,14 +1,7 @@
-// Upstream YNAB OAuth helpers: authorize-URL construction, code exchange,
-// refresh, and encrypted per-consent token records. YNAB specifics
-// (api.ynab.com/#oauth-applications): access tokens live 2 hours, refresh
-// tokens are issued with the authorization-code grant and rotate on use,
-// the only scope is "read-only" (omitting scope grants full read/write).
-
 const YNAB_AUTHORIZE_URL = "https://app.ynab.com/oauth/authorize";
 const YNAB_TOKEN_URL = "https://app.ynab.com/oauth/token";
 const YNAB_API_BASE = "https://api.ynab.com/v1";
 
-// Refresh when within this window of expiry (docs/hosted-oauth-connector.md).
 const REFRESH_SAFETY_WINDOW_MS = 60000;
 
 function assertNoUpstreamRedirect(response, endpointName) {
@@ -35,7 +28,6 @@ export function credentialIdentity(binding) {
 }
 
 export function tokenRecordKey(binding) {
-  // String keys exist only for deleting the ambiguous pre-v2 records.
   return typeof binding === "string" ? `ynab_token:${binding}` : `ynab_token:v2:${credentialIdentity(binding)}`;
 }
 
@@ -43,8 +35,6 @@ export function undoJournalKey(binding) {
   return typeof binding === "string" ? `ynab_undo:${binding}` : `ynab_undo:v2:${credentialIdentity(binding)}`;
 }
 
-// Hosted write previews live beside the consent's credential and journal so
-// they survive MCP clients that open a new session for every tool call.
 export function writePreviewKeyPrefix(binding) {
   return `ynab_preview:v2:${credentialIdentity(binding)}:`;
 }
@@ -133,8 +123,6 @@ export async function encryptStoredJson(secret, storageKey, value) {
 
 export async function decryptStoredJson(secret, storageKey, raw) {
   const parsed = JSON.parse(raw);
-  // One-time migration for values written by the initial deployment before
-  // application-layer encryption was added. The next read rewrites them.
   if (parsed?.v !== 1 || !parsed.iv || !parsed.ciphertext) {
     return { value: parsed, legacy: true };
   }
@@ -154,7 +142,6 @@ export function buildYnabAuthorizeUrl({ clientId, redirectUri, state, codeChalle
   url.searchParams.set("state", state);
   url.searchParams.set("code_challenge", codeChallenge);
   url.searchParams.set("code_challenge_method", "S256");
-  // Omitting scope grants full read/write; "read-only" restricts writes (YNAB has no other scopes).
   if (readOnly) url.searchParams.set("scope", "read-only");
   return url.toString();
 }
@@ -169,14 +156,10 @@ async function ynabTokenRequest(env, params) {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
-    // Workers supports "follow" and "manual", but not the browser-standard
-    // "error" mode. Keep OAuth credentials pinned to the exact endpoint by
-    // returning redirect responses to this code and rejecting them below.
     redirect: "manual",
   });
   assertNoUpstreamRedirect(res, "YNAB token endpoint");
   if (!res.ok) {
-    // Never surface response bodies here: they can echo request parameters.
     throw new Error(`YNAB token endpoint returned HTTP ${res.status}`);
   }
   const json = await res.json();
@@ -186,7 +169,6 @@ async function ynabTokenRequest(env, params) {
   return {
     accessToken: json.access_token,
     refreshToken: json.refresh_token ?? null,
-    // expires_in is seconds; store an absolute cutoff for the refresh check.
     expiresAt: Date.now() + (Number(json.expires_in) || 7200) * 1000,
   };
 }
@@ -204,8 +186,6 @@ export function refreshTokens(env, refreshToken) {
   return ynabTokenRequest(env, { grant_type: "refresh_token", refresh_token: refreshToken })
     .then((record) => ({
       ...record,
-      // OAuth permits a refresh response to omit a replacement token. Keep
-      // the current one unless YNAB explicitly rotates it.
       refreshToken: record.refreshToken || refreshToken,
     }));
 }
@@ -233,8 +213,6 @@ export async function saveTokenRecord(storage, binding, record, encryptionSecret
 }
 
 export async function readTokenRecord(storage, binding, encryptionSecret) {
-  // A legacy grant cannot prove which client or consent produced its token.
-  // Fail closed instead of importing an ambiguous shared user credential.
   if (!isCredentialBinding(binding)) return null;
   const key = tokenRecordKey(binding);
   const raw = await storage.get(key);
@@ -244,8 +222,6 @@ export async function readTokenRecord(storage, binding, encryptionSecret) {
   return decoded.value.tokens ?? null;
 }
 
-// Called only inside the credential Durable Object's serialized queue. A
-// rotating refresh is never sent concurrently for one consent credential.
 export async function refreshStoredCredential(env, storage, binding) {
   const record = await readTokenRecord(storage, binding, env.DATA_ENCRYPTION_KEY);
   if (!record?.accessToken) return null;
@@ -258,9 +234,6 @@ export async function refreshStoredCredential(env, storage, binding) {
     await saveTokenRecord(storage, binding, refreshed, env.DATA_ENCRYPTION_KEY);
     return refreshed.accessToken;
   } catch {
-    // Preserve the encrypted record on failure. An upstream success followed
-    // by a lost response/storage failure can still require reconnecting;
-    // serialization cannot make the upstream OAuth exchange transactional.
     return null;
   }
 }
@@ -277,9 +250,6 @@ export async function credentialStoreRequest(env, ynabUserId, path, value) {
   });
 }
 
-// Durable write-preview store for one consent: a token hash, the plan
-// fingerprint and the expiry. The Durable Object serializes requests, so a claim
-// reads and deletes in one step and each preview stays single-use.
 export function createKvPreviewStore(env, binding) {
   credentialIdentity(binding);
   return {
@@ -312,9 +282,6 @@ export async function credentialGeneration(env, ynabUserId) {
   return generation;
 }
 
-// Durable encrypted journal per consent credential. CAS prevents another MCP
-// session's read/modify/write from silently losing entries. mutate retries
-// only journal transformations, never an outbound financial operation.
 export function createKvJournal(env, binding) {
   credentialIdentity(binding);
   let revision;

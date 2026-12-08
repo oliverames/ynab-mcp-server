@@ -46,9 +46,6 @@ assert(lock.packages?.[""]?.version === version, `package-lock package version m
 assert(indexJs.includes(`version: "${version}"`), `index.js McpServer version matches ${version}`);
 assert(workerBrandAssetsJs.includes(`version: "${version}"`), `Worker McpServer version matches ${version}`);
 
-// Count the actual catalog, including independently registered modules and
-// compact registration syntax. Discovery uses only synthetic credentials and
-// never performs an API call or reads local agent configuration.
 process.env.YNAB_MCP_NO_AUTOSTART = "1";
 process.env.YNAB_DISABLE_AGENT_CONFIG_FALLBACK = "1";
 process.env.YNAB_API_TOKEN = "fake-release-discovery-token";

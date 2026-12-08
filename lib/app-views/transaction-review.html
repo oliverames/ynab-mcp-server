@@ -120,8 +120,6 @@ function totals(rows, cur) {
     h("span", null, "Inflow ", h("b", { text: money(inn / 100, cur) })),
     h("span", null, "Net ", h("b", { text: money((inn - out) / 100, cur) })));
 }
-// Builds the proposal request. Only ids, dates and amounts are sent: payee and memo text is
-// untrusted bank data and stays out of a message the user is asked to approve.
 function buildAsk(sec) {
   const picked = sec.rows.filter((t) => state.selected.has(t.id) && SAFE_ID.test(String(t.id)));
   const pool = picked.length ? picked : sec.rows.filter((t) => SAFE_ID.test(String(t.id || "")));

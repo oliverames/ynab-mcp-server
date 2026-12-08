@@ -96,8 +96,6 @@ export function serverParamsForOptions(options) {
   };
 }
 
-// Streamable HTTP with a bearer token, for the hosted connector. The token
-// goes only into the Authorization header and never into the label or errors.
 export async function withHostedClient({ url, bearerToken }, callback) {
   const transport = new StreamableHTTPClientTransport(new URL(url), {
     requestInit: { headers: { Authorization: `Bearer ${bearerToken}` } },

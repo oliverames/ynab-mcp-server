@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-// Validation must not install packages or depend on shell-specific redirection.
 for (const specifier of ["@modelcontextprotocol/sdk/client/index.js", "ynab", "zod"]) {
   try {
     await import(specifier);

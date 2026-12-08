@@ -1,10 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
 
-// OAuth 2.1 client helpers for the hosted connector's own authorization server
-// (@cloudflare/workers-oauth-provider). Everything takes an injectable `fetch`
-// so the tests can run against a local mock. Secrets never appear in thrown
-// messages: only the server's `error` and `error_description` are surfaced.
-
 export const DEFAULT_HOSTED_URL = "https://ames-ynab.link/mcp";
 export const SMOKE_CLIENT_NAME = "YNAB MCP hosted smoke check";
 
@@ -60,7 +55,6 @@ export async function discoverEndpoints(mcpUrl, fetchImpl = fetch) {
       throw new HostedOAuthError(`OAuth discovery did not advertise ${key}`);
     }
   }
-  // Tokens and the authorization redirect only ever go to the connector's own origin.
   for (const key of ["issuer", "authorization_endpoint", "token_endpoint", "registration_endpoint"]) {
     if (new URL(metadata[key]).origin !== origin) {
       throw new HostedOAuthError(`OAuth discovery ${key} points outside ${origin}; refusing to continue`);
@@ -72,8 +66,6 @@ export async function discoverEndpoints(mcpUrl, fetchImpl = fetch) {
   return metadata;
 }
 
-// A public client (no secret). Loopback redirect URIs may use any port at
-// authorization time (RFC 8252 section 7.3), which the provider implements.
 export async function registerPublicClient(endpoints, { redirectUri, clientName = SMOKE_CLIENT_NAME }, fetchImpl = fetch) {
   const response = await fetchImpl(endpoints.registration_endpoint, {
     method: "POST",

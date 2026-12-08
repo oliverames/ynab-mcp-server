@@ -444,8 +444,6 @@ test("ownership-verified deletion binds its upstream and final state to either s
 });
 
 test("hosted connector uses the exact Codex plugin icon and conventional favicons", async () => {
-  // The served icon is the Codex plugin icon trimmed to its tile and scaled to
-  // 512px (see scripts/generate-worker-icon-assets.mjs), not the raw 1024px file.
   assert.equal(createHash("sha256").update(CONNECTOR_ICON_PNG).digest("hex"), CONNECTOR_ICON_PNG_SHA256);
   const icon = Buffer.from(CONNECTOR_ICON_PNG);
   assert.deepEqual([icon.readUInt32BE(16), icon.readUInt32BE(20)], [512, 512]);
@@ -508,10 +506,6 @@ test("hosted connector uses the exact Codex plugin icon and conventional favicon
 });
 
 test("favicon.ico stays small enough for icon resolvers", () => {
-  // A six-frame uncompressed ICO reached 370 KB, which resolvers skipped. The
-  // reference that does render in Claude, sosumi.ai, serves one 32x32 frame at
-  // 4,286 bytes. Keep a wide margin but fail loudly if the frame list grows
-  // back. See WORKLOG 2026-07-30.
   assert.ok(
     CONNECTOR_FAVICON_ICO.length < 10_000,
     `favicon.ico is ${CONNECTOR_FAVICON_ICO.length} bytes; keep it to a single 32x32 frame`,
@@ -521,15 +515,11 @@ test("favicon.ico stays small enough for icon resolvers", () => {
 test("landing page advertises the connector icon", async () => {
   const response = await YnabHandler.request("https://ynab.amesvt.com/");
   const body = await response.text();
-  // A high-resolution square PNG supports Search, with SVG for browsers and
-  // the small ICO retained for older icon resolvers. See WORKLOG 2026-07-30.
   assert.match(body, /<link rel="icon" type="image\/png" sizes="256x256" href="\/favicon-256x256\.png">/);
   assert.match(body, /<link rel="icon" href="\/favicon\.svg" type="image\/svg\+xml">/);
   assert.match(body, /<link rel="alternate icon" href="\/favicon\.ico" sizes="32x32">/);
   assert.match(body, /<link rel="icon" type="image\/png" sizes="32x32" href="\/favicon-32x32\.png">/);
   assert.match(body, /<link rel="icon" type="image\/png" sizes="16x16" href="\/favicon-16x16\.png">/);
-  // The "Works with YNAB" wordmark is 196x78 and must never be advertised as a
-  // favicon; only the square tree artwork may be.
   assert.doesNotMatch(body, /rel="[^"]*icon"[^>]+works-with-ynab/);
   assert.match(body, /<meta property="og:image" content="https:\/\/ynab\.amesvt\.com\/assets\/icon\.png">/);
   assert.match(body, /<meta property="og:image:width" content="512">/);
@@ -1230,8 +1220,6 @@ test("YNAB callback completes through a native client scheme after final confirm
   t.after(() => { globalThis.fetch = originalFetch; });
   const upstreamRequests = [];
   globalThis.fetch = async (url, init = {}) => {
-    // Simulate the Workers fetch validation that caused the production callback
-    // failure: only the platform-supported redirect modes may reach upstream.
     if (init.redirect !== "follow" && init.redirect !== "manual") {
       throw new TypeError(`Invalid redirect value: ${init.redirect}`);
     }
@@ -1747,21 +1735,17 @@ test("hosted write previews are bound to the consent, the exact plan and the exp
   const open = async (consent, name) => { const session = await connectHostedSession(env, consent, name, fake, { now: () => clock }); sessions.push(session); return session; };
   t.after(() => Promise.all(sessions.map((session) => session.close())));
   const issuing = await open(binding, "session-a");
-  // Another client's consent for the same YNAB user and another user cannot use the token.
   const token = await issuing.preview("update_transaction", args);
   assert.equal((await (await open(otherClient, "session-a")).write("update_transaction", args, token)).isError, true);
   assert.equal((await (await open(otherUser, "session-a")).write("update_transaction", args, token)).isError, true);
   assert.equal(fake.writes().length, 0);
-  // The foreign attempts did not consume the owner's preview, so a new session for the same consent can still use it.
   const owner = await open(binding, "session-b");
   assert.notEqual((await owner.write("update_transaction", args, token)).isError, true);
   assert.equal(fake.writes().length, 1);
-  // A preview binds the exact plan: altered values fail in any session.
   const reviewed = await issuing.preview("update_transaction", { ...args, memo: "Another reviewed memo" });
   const altered = await owner.write("update_transaction", { ...args, memo: "Different memo" }, reviewed);
   assert.equal(altered.isError, true, "an altered plan is rejected");
   assert.equal(fake.writes().length, 1);
-  // Expiry holds across sessions, and an expired preview is not usable.
   const expiring = await issuing.preview("update_transaction", args);
   clock += 300_001;
   assert.equal((await (await open(binding, "session-c")).write("update_transaction", args, expiring)).isError, true);
@@ -1795,7 +1779,6 @@ test("stored previews drop expired entries and cap each consent at its newest 10
   assert.equal((await claim(5)).status, 404, "the oldest previews are evicted first");
   assert.equal((await claim(6)).status, 200);
   assert.equal((await claim(6)).status, 404, "a claim is single use");
-  // Storing after everything expired leaves only the new entry.
   assert.equal((await put(200, 50_000, 20_000)).status, 204);
   assert.equal(keys().length, 1);
   assert.equal((await put(1, 5, 1)).status, 204);
@@ -1837,10 +1820,6 @@ test("full MCP sessions keep client scope and HTTP credentials isolated", async 
 });
 
 test("credential-bound sessions satisfy installed SDK naming checks and reject cross-grant attachment on every route", async () => {
-  // Run the actual pinned framework's addressing, native name check, and MCP
-  // parsers without loading its Cloudflare-only modules into Node. A permissive
-  // fake idFromName alone misses the native ctx.id.name contract that
-  // Lifecycle.name enforces in agents 0.28.
   const [routingSource, mcpSource] = await Promise.all([
     readFile(new URL("../node_modules/agents/dist/agent-routing.js", import.meta.url), "utf8"),
     readFile(new URL("../node_modules/agents/dist/mcp/index.js", import.meta.url), "utf8"),

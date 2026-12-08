@@ -16,9 +16,6 @@ const client = new Client({ name: "test", version: "1.0.0" });
 await client.connect(transport);
 const approvedToolCall = createApprovedToolCall(client);
 
-// This suite exercises the live YNAB API; without credentials every call
-// returns the discovery-mode auth payload and the assertions below would
-// fail with confusing type errors. Bail out early with a clear message.
 {
   const authResult = await client.callTool({ name: "ynab_auth_status", arguments: {} });
   const auth = JSON.parse(authResult.content[0].text);
@@ -32,7 +29,6 @@ const approvedToolCall = createApprovedToolCall(client);
 const bid = process.env.YNAB_TEST_BUDGET_ID || process.env.YNAB_BUDGET_ID || "last-used";
 const runNonReversibleTests = process.env.YNAB_RUN_NONREVERSIBLE_TESTS === "1";
 
-// Dynamic date helpers keep tests current regardless of when they run.
 const now = new Date();
 const prevMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
 const fallbackMonth = prevMonth.toISOString().slice(0, 7) + "-01"; // e.g. "2025-03-01"
@@ -80,7 +76,6 @@ function chooseTestMonth(months) {
   return availableMonths[availableMonths.length - 1] || fallbackMonth;
 }
 
-// --- Read operations ---
 console.log("\n=== Read Operations ===");
 
 await test("get_user", async () => {
@@ -123,7 +118,6 @@ await test("list_categories", async () => {
   if (categories.length === 0) throw new Error("no category groups");
 });
 
-// Build a category lookup by name (emoji name)
 const catByName = {};
 for (const g of categories) {
   for (const c of g.categories) {
@@ -131,8 +125,6 @@ for (const g of categories) {
   }
 }
 
-// Pick a visible, non-deleted user category dynamically. YNAB internal categories
-// can be read but reject update requests.
 let testCatId;
 let testCatName;
 let testCatOriginalNote;
@@ -148,7 +140,6 @@ await test("get_category", async () => {
   if (!c.name) throw new Error("no category name");
   if (typeof c.budgeted !== "number") throw new Error("budgeted not converted to dollars");
   testCatOriginalNote = c.note ?? null;
-  // Verify no raw milliunits leak. Goal fields should be dollars or null.
   if (c.goal_target !== null && c.goal_target !== undefined && Math.abs(c.goal_target) > 100000) {
     throw new Error("goal_target appears to be in milliunits, not dollars");
   }
@@ -193,7 +184,6 @@ await test("get_payee", async () => {
   if (!p.name) throw new Error("no payee name");
 });
 
-// --- Payee Locations ---
 console.log("\n=== Payee Locations ===");
 
 await test("list_payee_locations", async () => {
@@ -212,7 +202,6 @@ await test("get_month", async () => {
   if (!m.categories) throw new Error("no categories in month");
 });
 
-// --- Category & Category Group CRUD ---
 console.log("\n=== Category & Category Group CRUD ===");
 
 if (runNonReversibleTests) {
@@ -254,7 +243,6 @@ if (runNonReversibleTests) {
   skip("verify created category", "depends on a category created by the non-reversible test set");
 }
 
-// --- Money Movements ---
 console.log("\n=== Money Movements ===");
 
 await test("list_money_movements", async () => {
@@ -282,7 +270,6 @@ await test("get_money_movement_groups_by_month", async () => {
   console.log(`    ✓ ${gs.length} money movement groups in ${testMonthLabel}`);
 });
 
-// --- Transaction reads ---
 console.log("\n=== Transaction Read Operations ===");
 
 let unapproved;
@@ -372,13 +359,10 @@ await test("get_transaction (single)", async () => {
   const candidates = unapproved.length > 0
     ? unapproved
     : await call("get_transactions", { budgetId: bid, accountId: testAccountId });
-  // Skip composite scheduled-transaction IDs (uuid_YYYY-MM-DD); their underlying
-  // matched transaction may have been deleted, leaving the entry unfetchable.
   const target = candidates.find((t) => !/_\d{4}-\d{2}-\d{2}$/.test(t.id));
   if (!target) throw new Error("no real transactions to test");
   const t = await call("get_transaction", { budgetId: bid, transactionId: target.id });
   if (!t.id) throw new Error("no id");
-  // Verify import_id field is present (even if null)
   if (!("import_id" in t)) throw new Error("import_id field missing from response");
 });
 
@@ -393,23 +377,19 @@ await test("get_transaction (composite ID)", async () => {
   }
   const t = await call("get_transaction", { budgetId: bid, transactionId: composite.id });
   if (t.resource_type === "scheduled_transaction") {
-    // Fallback path: underlying matched transaction has been deleted.
     if (t.reason !== "composite_id_with_no_matched_transaction") throw new Error(`unexpected reason: ${t.reason}`);
     if (t.requested_id !== composite.id) throw new Error("requested_id does not echo input");
     if (!t.scheduled_transaction?.id) throw new Error("missing scheduled_transaction.id in fallback shape");
     console.log(`    ✓ composite ID with stale match falls back to scheduled_transaction (${t.scheduled_transaction.id})`);
   } else {
-    // Happy path: matched transaction still exists, composite ID resolves to a real transaction.
     if (!t.id) throw new Error("no id on transaction response");
     if (!("import_id" in t)) throw new Error("import_id field missing from response");
     console.log(`    ✓ composite ID with live match resolves to a real transaction (${t.id})`);
   }
 });
 
-// --- Transaction writes (idempotent: creates own test data, cleans up after) ---
 console.log("\n=== Transaction Write Operations ===");
 
-// Pick any active user category for testing.
 const testCatForWrite = categories
   .filter(g => !g.hidden && !g.deleted && g.name !== "Internal Master Category")
   .flatMap(g => g.categories)
@@ -503,7 +483,6 @@ await test("delete_transaction", async () => {
   console.log(`    ✓ Deleted ${t.payee_name} $${t.amount}`);
 });
 
-// Find a second category for split test
 const secondCat = categories
   .filter(g => !g.hidden && !g.deleted && g.name !== "Internal Master Category")
   .flatMap(g => g.categories)
@@ -557,11 +536,9 @@ await test("create_transactions (bulk)", async () => {
 
 skip("import_transactions", "YNAB does not expose pending bank-import IDs and values for an exact preview. Import in YNAB, then review the imported rows; ordinary create_transactions is tested above.");
 
-// --- Convenience tools ---
 console.log("\n=== Convenience Tools ===");
 
 await test("search_categories", async () => {
-  // Search for the first few alpha chars of a known category. Guaranteed to return at least one result.
   const query = (testCatName ?? "").replace(/[^a-zA-Z]/g, "").slice(0, 3).toLowerCase() || "the";
   const results = await call("search_categories", { budgetId: bid, query });
   if (!Array.isArray(results)) throw new Error("expected array");
@@ -588,7 +565,6 @@ await test("get_transactions (by month)", async () => {
   console.log(`    ✓ ${txns.length} transactions in ${testMonthLabel}`);
 });
 
-// --- Scheduled transactions ---
 console.log("\n=== Scheduled Transaction Operations ===");
 
 let scheduledTransactions = [];
@@ -603,7 +579,6 @@ if (scheduledTransactions.length > 0) {
     testScheduledTxn = scheduledTransactions[0];
     const s = await call("get_scheduled_transaction", { budgetId: bid, scheduledTransactionId: testScheduledTxn.id });
     if (!s.id) throw new Error("no id");
-    // Verify subtransactions field is present
     if (!("subtransactions" in s)) throw new Error("subtransactions field missing");
   });
 
@@ -617,7 +592,6 @@ if (scheduledTransactions.length > 0) {
         memo: marker,
       });
       if (updated.memo !== marker) throw new Error("memo not updated");
-      // Verify other fields preserved (fetch-then-merge worked)
       if (updated.amount !== original.amount) throw new Error(`amount changed: ${original.amount} -> ${updated.amount}`);
       if (updated.frequency !== original.frequency) throw new Error("frequency changed");
     } finally {
@@ -633,7 +607,6 @@ if (scheduledTransactions.length > 0) {
   skip("update_scheduled_transaction (update memo, verify round-trip)", "no scheduled transactions in this budget");
 }
 
-// --- Summary ---
 console.log(`\n=== Results: ${passed} passed, ${failed} failed, ${skipped} skipped ===`);
 
 await client.close();

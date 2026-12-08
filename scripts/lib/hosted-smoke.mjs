@@ -14,9 +14,6 @@ import {
 } from "./hosted-oauth.mjs";
 import { packageJson, withHostedClient } from "./smoke-client.mjs";
 
-// The refresh token lives as long as the grant the consent created. The
-// provider fixes that lifetime at consent (30 days by default) and rotation
-// does not extend it, so warn before it lapses.
 export const GRANT_LIFETIME_DAYS = 30;
 export const GRANT_WARN_DAYS = 25;
 export const CONSENT_COMMAND = "npm run smoke:hosted:consent";
@@ -28,8 +25,6 @@ function grantAgeDays(consentedAt, now) {
   return Number.isNaN(time) ? null : (now() - time) / DAY_MS;
 }
 
-// What the hosted Worker should serve for this grant, built from the same
-// createYnabServer factory the Worker uses, over an in-memory transport.
 export async function localExpectation({ writesEnabled }) {
   process.env.YNAB_MCP_NO_AUTOSTART ??= "1";
   process.env.YNAB_DISABLE_AGENT_CONFIG_FALLBACK ??= "1";
@@ -86,9 +81,6 @@ export async function runHostedSmoke({
     throw error;
   }
 
-  // Persist the rotated refresh token before using the session. The provider
-  // keeps the previous token valid for one more exchange, so a failed
-  // write-back is recoverable and only warrants a warning.
   let rotation = "server did not rotate the refresh token";
   if (tokens.refreshToken && tokens.refreshToken !== stored.refreshToken) {
     try {

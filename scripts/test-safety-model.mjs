@@ -171,12 +171,10 @@ assert.ok(
 
 const writableTools = await listTools({ YNAB_ALLOW_WRITES: "1" });
 const discoveryBytes = Buffer.byteLength(JSON.stringify({ tools: writableTools }), "utf8");
-// New recovery/analysis tools and per-write preview fields have an explicit bounded discovery budget.
 assert.ok(
   discoveryBytes < 100_000,
   `write-enabled tools/list must stay below 100,000 bytes; got ${discoveryBytes}`,
 );
-// Check the actual transport response in both modes, including write-only tools.
 for (const tool of [...readOnlyTools, ...writableTools]) {
   for (const key of ["inputSchema", "outputSchema"]) {
     assert.equal(tool[key]?.$schema, "https://json-schema.org/draft/2020-12/schema",

@@ -1,5 +1,3 @@
-// Testable implementation of the private credential Durable Object protocol.
-// One object per YNAB user; one encrypted credential/journal per consent.
 import {
   credentialBindingsMatch,
   decryptStoredJson,
@@ -40,9 +38,6 @@ async function readStoredJournal(storage, key, raw) {
 }
 
 async function persistStoredJournal(storage, key, encrypted, previousRaw) {
-  // SQLite Durable Object KV limits a key+value to 2 MB. An operation history
-  // can exceed that while each individual operation is valid. Commit bounded
-  // ciphertext chunks and their manifest together; never split plaintext.
   const chunks = Math.ceil(encrypted.length / JOURNAL_CHUNK_SIZE);
   if (chunks > MAX_JOURNAL_CHUNKS) throw new Error("Encrypted journal exceeds its 16 MiB storage bound");
   const previousChunks = previousRaw ? journalChunkCount(previousRaw) : 0;
@@ -55,9 +50,6 @@ async function persistStoredJournal(storage, key, encrypted, previousRaw) {
   });
 }
 
-// Stored previews are a token hash, a plan fingerprint and an expiry. Expired
-// entries are dropped whenever a new one is stored, and the oldest goes first
-// when a consent reaches its cap.
 async function storePreview(storage, binding, body) {
   if (!SHA256_HEX.test(body.tokenHash) || !SHA256_HEX.test(body.fingerprint)
     || !Number.isFinite(body.expires) || !Number.isFinite(body.now)) return new Response(null, { status: 400 });
@@ -94,8 +86,6 @@ export class CredentialStoreCore {
   }
 
   fetch(request) {
-    // DO requests can interleave at an outbound fetch. Keep the whole refresh
-    // and durable update together, including failures and deletion.
     const pending = this.queue.then(() => this.handle(request));
     this.queue = pending.catch(() => {});
     return pending;
@@ -112,10 +102,6 @@ export class CredentialStoreCore {
       const generation = (await this.storage.get("deletion_generation")) ?? 0;
       if (path === "/generation") return Response.json({ generation });
       if (path === "/delete-all") {
-        // A non-financial tombstone invalidates final forms displayed before
-        // deletion without retaining a token, journal, or user-profile record.
-        // Wipe and marker advancement must commit together: a storage failure
-        // cannot reset the generation and resurrect an older pending consent.
         await this.storage.transaction(async (txn) => {
           const keys = [...(await txn.list()).keys()];
           for (let start = 0; start < keys.length; start += 128) {
@@ -132,7 +118,6 @@ export class CredentialStoreCore {
       if (path === "/create") {
         if (typeof body.tokens?.accessToken !== "string" || !body.tokens.accessToken || !Number.isFinite(body.tokens.expiresAt)) return new Response(null, { status: 400 });
         if (body.generation !== generation) return new Response(null, { status: 409 });
-        // Do not allow any later consent to replace an existing credential.
         if (await this.storage.get(tokenRecordKey(binding))) return new Response(null, { status: 409 });
         await this.storage.put("user_identity", body.ynabUserId);
         await saveTokenRecord(this.storage, binding, body.tokens, this.env.DATA_ENCRYPTION_KEY);
@@ -179,8 +164,6 @@ export class CredentialStoreCore {
       }
       return new Response(null, { status: 404 });
     } catch {
-      // Never expose decrypted tokens, upstream response bodies, or storage
-      // internals through MCP errors or the internal protocol.
       return new Response("Credential storage unavailable", { status: 503 });
     }
   }

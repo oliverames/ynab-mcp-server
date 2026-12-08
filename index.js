@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 
-// Must stay the first import: initializes optional Sentry reporting
-// (SENTRY_DSN) before the rest of the server loads.
+// Must stay the first import so Sentry initializes before other modules load.
 import "./lib/instrument.mjs";
 import { captureFatalError, captureToolError, errorReportingEnabled, flushErrorReporting } from "./lib/error-reporting.mjs";
 import { execFileSync } from "node:child_process";
@@ -25,12 +24,6 @@ import { createEntityCache } from "./lib/entity-cache.mjs";
 import { readCachedOpToken, writeCachedOpToken } from "./lib/op-token-cache.mjs";
 import { projectCollection } from "./lib/field-projections.mjs";
 
-// --- Init ---
-
-// Cloudflare Workers (nodejs_compat) can import this module for the exported
-// createYnabServer factory, but its fs/child_process stubs throw when invoked.
-// Detect Workers so import-time config resolution, the fs undo journal, and
-// the stdio autostart are all skipped there.
 const IS_CLOUDFLARE_WORKERS = globalThis.navigator?.userAgent === "Cloudflare-Workers";
 
 const BASE_URL = "https://api.ynab.com/v1";
@@ -45,8 +38,6 @@ const YNAB_RUNTIME_KEYS = [
   "YNAB_ALLOW_WRITES",
 ];
 
-// In Workers there is no local config to resolve (fs would throw); the Worker
-// consumer passes credentials and runtime info to createYnabServer directly.
 const runtimeConfig = IS_CLOUDFLARE_WORKERS
   ? {
       apiToken: undefined,
@@ -69,11 +60,6 @@ if (!API_TOKEN && !IS_CLOUDFLARE_WORKERS) {
   console.error(`YNAB_API_TOKEN is required.${fallbackMessage} Starting MCP Server for YNAB in discovery-only mode.`);
 }
 
-// --- Helpers ---
-
-// Parse a numeric env var, falling back when it is unset, empty, non-numeric,
-// or below `min`. Prevents NaN from silently disabling limits (or busy-looping
-// the rate limiter) when a value is mistyped.
 function envNumber(name, fallback, { min = 0 } = {}) {
   const raw = process.env[name];
   if (raw === undefined || raw === "") return fallback;
@@ -132,8 +118,6 @@ function resolveYnabRuntimeConfig() {
 
   if (!apiToken && values.YNAB_OP_PATH?.value) {
     const reference = values.YNAB_OP_PATH.value;
-    // Separate server processes share a short-lived local copy so concurrent
-    // MCP sessions do not each ask 1Password for authorization.
     const cachedToken = readCachedOpToken(reference, { home: userHomeDir() });
     if (cachedToken) {
       apiToken = cachedToken;
@@ -153,9 +137,6 @@ function resolveYnabRuntimeConfig() {
         };
         writeCachedOpToken(reference, apiToken, { home: userHomeDir() });
       } catch (e) {
-        // ENOENT means the `op` binary itself is absent (containers, hosted
-        // deployments like Glama) — name the real problem instead of a generic
-        // CLI error so the fix (use YNAB_API_TOKEN) is obvious.
         const message = e?.code === "ENOENT"
           ? "the 1Password CLI (op) is not installed in this environment, so YNAB_OP_PATH is unsupported here. Set YNAB_API_TOKEN instead."
           : e.stderr?.toString().trim() || e.message || "unknown 1Password CLI error";
@@ -304,11 +285,6 @@ function parseSimpleTomlSections(text) {
     const [, key, rawValue] = assignmentMatch;
     const cleanedValue = stripTomlComment(rawValue).trim();
 
-    // Inline tables (`env = { KEY = "v" }`, the style current Codex docs use
-    // for MCP server env blocks) flatten into a pseudo-section named
-    // `<section>.<key>` so lookups like "mcp_servers.ynab.env" work the same
-    // as the explicit `[mcp_servers.ynab.env]` header style. Flat,
-    // string-valued tables only; anything else keeps the raw string.
     if (cleanedValue.startsWith("{") && cleanedValue.endsWith("}")) {
       const table = parseSimpleTomlInlineTable(cleanedValue);
       if (table) {
@@ -317,7 +293,6 @@ function parseSimpleTomlSections(text) {
       }
     }
 
-    // Dotted keys (`env.KEY = "v"` under [mcp_servers.ynab]) flatten the same way.
     const lastDot = key.lastIndexOf(".");
     if (lastDot !== -1) {
       const parentKey = `${currentSection}.${key.slice(0, lastDot)}`;
@@ -340,9 +315,6 @@ function parseSimpleTomlSections(text) {
   return sections;
 }
 
-// Parse a flat inline TOML table of string values: `{ A = "x", B = 'y' }`.
-// Returns undefined for anything nested or non-string-valued so callers fall
-// back to treating it as an opaque string.
 function parseSimpleTomlInlineTable(value) {
   const inner = value.slice(1, -1);
   const parts = [];
@@ -485,11 +457,6 @@ function buildYnabAuthSetupGuide(agent) {
   };
 }
 
-// --- Undo journal storage (Node fs implementation) ---
-// The factory takes an injected async journal interface; this is the local-fs
-// implementation the stdio bootstrap uses (~/.ynab-mcp-undo.json). The journal
-// lives outside the budget, so it survives restarts but never leaves this machine.
-
 const UNDO_JOURNAL_MAX_ENTRIES = 100;
 
 function undoJournalPath() {
@@ -522,7 +489,6 @@ function createFsJournal(filePath) {
     try { writeFileSync(fd, JSON.stringify(retainJournalEntries(entries, UNDO_JOURNAL_MAX_ENTRIES), null, 2)); fsyncSync(fd); }
     finally { closeSync(fd); }
     renameSync(tmpPath, filePath);
-    // A directory fsync makes rename durable on supported local filesystems.
     try { const dir = openSync(path.dirname(filePath), "r"); try { fsyncSync(dir); } finally { closeSync(dir); } } catch { /* Some platforms do not support directory fsync. */ }
   }
   async function withLock(task) {
@@ -532,7 +498,6 @@ function createFsJournal(filePath) {
       try { lock = openSync(lockPath, "wx", 0o600); writeFileSync(lock, String(process.pid)); break; }
       catch (error) {
         if (error.code !== "EEXIST") throw error;
-        // Recover only an abandoned writer's lock, never a live process's lock.
         try {
           const owner = Number(readFileSync(lockPath, "utf8"));
           if (Number.isInteger(owner) && owner > 0) { try { process.kill(owner, 0); } catch (e) { if (e.code === "ESRCH") unlinkSync(lockPath); } }
@@ -547,35 +512,6 @@ function createFsJournal(filePath) {
     mutate: transform => withLock(async () => { const entries = await read(); const result = await transform(entries); persist(entries); return result; }) };
 }
 
-// --- Server factory ---
-// Builds the entire tool/prompt/resource layer around injected credentials,
-// write gating, undo-journal storage, and auth-status runtime info, so the
-// same layer serves both the local stdio process and hosted deployments
-// (e.g. a Cloudflare Worker with per-user OAuth tokens).
-//
-// options:
-//   getAccessToken: async () => string|null — called per outbound YNAB request;
-//     the returned token replaces any Authorization header (see secureFetch).
-//   hasCredentials: boolean — whether a token source exists (gates run()).
-//   defaultBudgetId: string|undefined — fallback budget for tools.
-//   writesEnabled: boolean — registers write tools when true.
-//   journal: { async read(), async persist(entries) } | null — undo storage;
-//     null disables journaling (list_undo_history/undo_operation degrade).
-//   runtime: { tokenSource, detected_agent, config_fallback_disabled,
-//     sources_checked, values, tokenLookupError, setupGuide } — auth-status
-//     reporting only; all fields optional.
-//   serverInfo: { name, version } override.
-
-// The installed MCP SDK (@modelcontextprotocol/sdk 1.29-1.30) converts every
-// tool's zod input/output schema to JSON Schema without passing a dialect
-// target, so `tools/list` always advertises
-// "$schema": "http://json-schema.org/draft-07/schema#" — even for zod v4,
-// where the SDK's own converter defaults to draft-7 whenever no target is
-// given. Our tool schemas are plain (type/properties/required/
-// additionalProperties), which is valid under 2020-12 as-is, but MCP clients
-// whose default validator only accepts the 2020-12 dialect reject every tool
-// call outright before any handler runs. Rewrite the advertised dialect
-// after the SDK builds its response instead of patching node_modules.
 const JSON_SCHEMA_2020_12 = "https://json-schema.org/draft/2020-12/schema";
 
 function fixListToolsSchemaDialect(server) {
@@ -608,16 +544,10 @@ const {
   now = Date.now,
   runtime = {},
   serverInfo = { name: "YNAB Local", version: "6.2.1" },
-  // Called with (toolName, error) when a tool handler fails unexpectedly.
-  // Only the stdio entry point passes one; the hosted Worker does not.
   onToolError = null,
-  // Read-only MCP App views (ui:// resources). On by default for the local stdio server and
-  // off for the hosted Worker, which has no filesystem to read the view files from.
   appViews = !IS_CLOUDFLARE_WORKERS,
 } = options;
 
-// This state belongs to this factory invocation only. Hosted callers supply
-// their authenticated tenant and MCP session; local instances get random IDs.
 const entityCache = createEntityCache({ tenantId, sessionId, ttlMs: options.cacheTtlMs ?? 30_000 });
 const invalidateReadCache = (budgetId) => entityCache.invalidate(budgetId);
 
@@ -633,9 +563,6 @@ function serializeWrite(fn) {
   return result;
 }
 
-// Most-recently-seen access token, kept only so sanitizeErrorMessage can
-// redact it from error text. Seeded eagerly (best effort) and refreshed on
-// every secureFetch call.
 let currentToken = null;
 if (getAccessToken) {
   Promise.resolve()
@@ -656,8 +583,6 @@ function milliunits(dollars) {
   return Math.round(dollars * 1000);
 }
 
-// Round a dollar sum to cents, killing IEEE-754 artifacts from summing floats
-// (e.g. a group total like -53.730000000000004 produced by reduce/+= over amounts).
 function round2(n) {
   return n == null ? n : Math.round(n * 100) / 100;
 }
@@ -676,13 +601,6 @@ function withCurrencyFields(out, source, fields) {
   return out;
 }
 
-// ==================== Text decoding ====================
-// YNAB stores several human-readable strings HTML-escaped (bank imports are the
-// usual source), so a payee arrives as "B&amp;H Photo Video". Nothing downstream
-// renders HTML — the value is read by a model and repeated to a user — so the
-// escaping is pure noise that also breaks substring search ("B&H" never matches
-// "B&amp;H"). Decoding happens on the way out only; writes send exactly what the
-// caller supplied.
 const NAMED_HTML_ENTITIES = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ",
   ndash: "–", mdash: "—", hellip: "…", middot: "·", bull: "•",
@@ -699,8 +617,6 @@ function decodeHtmlEntities(value) {
       const code = body[1] === "x" || body[1] === "X"
         ? Number.parseInt(body.slice(2), 16)
         : Number.parseInt(body.slice(1), 10);
-      // Reject lone surrogates and out-of-range code points rather than
-      // producing an unpaired surrogate that breaks JSON serialization.
       if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) return match;
       if (code >= 0xd800 && code <= 0xdfff) return match;
       return String.fromCodePoint(code);
@@ -710,8 +626,6 @@ function decodeHtmlEntities(value) {
   });
 }
 
-// Only human-readable name/memo fields are decoded. IDs, dates, enum values and
-// raw CSV payloads are left byte-for-byte alone.
 const DECODED_TEXT_FIELDS = new Set([
   "name", "payee", "payee_name", "category_name", "account_name", "group",
   "group_name", "category_group_name", "original_category_group_name",
@@ -719,9 +633,6 @@ const DECODED_TEXT_FIELDS = new Set([
   "transfer_account_name", "from_payee_name", "to_payee_name",
 ]);
 
-// Walks a freshly-built tool payload in place (no clone: these objects are
-// constructed per response and never shared) and decodes the allow-listed
-// fields wherever they appear, including inside arrays and nested groups.
 function decodeTextFieldsDeep(value, seen) {
   if (value === null || typeof value !== "object") return value;
   const visited = seen || new Set();
@@ -734,8 +645,6 @@ function decodeTextFieldsDeep(value, seen) {
   for (const key of Object.keys(value)) {
     const child = value[key];
     if (typeof child === "string") {
-      // Assign only on an actual change: some payloads embed objects owned by
-      // the runtime config, and an untouched string must stay untouched.
       if (DECODED_TEXT_FIELDS.has(key)) {
         const decoded = decodeHtmlEntities(child);
         if (decoded !== child) value[key] = decoded;
@@ -747,8 +656,6 @@ function decodeTextFieldsDeep(value, seen) {
   return value;
 }
 
-// Case- and entity-insensitive haystack for name matching, so a query typed
-// either way ("B&H" or "B&amp;H") hits the same rows.
 function normalizeSearchText(value) {
   return decodeHtmlEntities(value ?? "").toLowerCase().replace(/\s+/g, " ").trim();
 }
@@ -791,7 +698,6 @@ function mapTransactionInput(t) {
   return out;
 }
 
-// Sparse patch mapper for update_transaction / update_transactions - only includes fields that were explicitly provided
 function mapTransactionUpdate(t) {
   const out = {};
   if (t.accountId  !== undefined) out.account_id  = t.accountId;
@@ -810,11 +716,6 @@ function mapTransactionUpdate(t) {
   return out;
 }
 
-// Transfer convenience for create_transaction(s). YNAB models a transfer as a
-// transaction whose payee is the destination account's internal transfer
-// payee; the API rejects the visible "Transfer : <Account>" name, and the
-// transfer_payee_id workaround is easy to miss. Callers name the account
-// instead and the server resolves the payee.
 function findTransferAccount(accounts, { transferToAccountId, transferToAccountName } = {}) {
   const open = (accounts ?? []).filter((a) => !a.deleted);
   if (transferToAccountId) {
@@ -845,10 +746,6 @@ function transferInputMismatch(t) {
   return null;
 }
 
-// Server-side text/amount search over already-fetched transactions. Matching
-// covers the fields a person recognises a row by: payee (cleaned and raw
-// import string), memo, account, category, and split rows' payee/memo.
-// Amounts compare on absolute value so 12.34 finds a -12.34 outflow.
 const TRANSACTION_SEARCH_TEXT_FIELDS = [
   "payee_name",
   "memo",
@@ -877,9 +774,6 @@ function transactionMatchesSearch(t, { query, amount, amountTolerance = 0.005 } 
   return haystack.some((value) => normalizeSearchText(value).includes(q));
 }
 
-// Row cap for list-shaped results. A busy budget's unfiltered list can exceed
-// a client's tool-result size or time budget, so lists stop at a default cap
-// and say how to continue instead of failing after the whole payload streams.
 const TRANSACTION_LIST_DEFAULT_LIMIT = 500;
 const TRANSACTION_LIST_MAX_LIMIT = 2000;
 
@@ -909,9 +803,6 @@ function capRows(rows, { limit, offset } = {}) {
   };
 }
 
-// review_unapproved scans full history by design, so a neglected queue can be
-// thousands of rows. Rather than fail on size, step down full -> compact ->
-// summary past the cap and say so; the caller can raise maxTransactions.
 const REVIEW_UNAPPROVED_DEFAULT_MAX = 400;
 
 function reviewResponseMode({ summary, compact, count, maxTransactions } = {}) {
@@ -1002,15 +893,6 @@ async function getFormattedTransaction(budgetId, transactionId) {
   return formatTransaction(data.transaction);
 }
 
-// Refetch all updated transactions in a single list request instead of one
-// GET per transaction. Verification previously issued N+1 requests, which
-// starved the shared YNAB rate budget (~190 req/hour) on large batches; a
-// 100-row approval cost 100 extra GETs. One request now covers the batch,
-// with a per-transaction GET fallback only for rows the list did not return.
-// Keep the verification list request bounded: a single old transaction in a
-// batch must not turn the refetch into a full-history download (which could
-// exceed MAX_RESPONSE_BYTES and fail the tool call after the write already
-// succeeded). Rows older than the window fall back to per-transaction GETs.
 const VERIFY_REFETCH_WINDOW_DAYS = 90;
 
 async function prefetchUpdatedTransactions(budgetId, requestedUpdates, responseTransactions = []) {
@@ -1020,9 +902,6 @@ async function prefetchUpdatedTransactions(budgetId, requestedUpdates, responseT
   for (const r of requestedUpdates) if (r.date) dates.push(r.date);
 
   const byId = new Map();
-  // Clamp the refetch to the window even when no row carried a date (e.g. an
-  // approval batch whose PATCH response omitted transactions): one bounded
-  // list request still beats N per-transaction GETs against the rate budget.
   const windowStart = new Date(Date.now() - VERIFY_REFETCH_WINDOW_DAYS * 24 * 60 * 60 * 1000)
     .toISOString().slice(0, 10);
   let sinceDate = windowStart;
@@ -1037,13 +916,8 @@ async function prefetchUpdatedTransactions(budgetId, requestedUpdates, responseT
       if (wantedIds.has(id)) byId.set(id, formatTransaction(t));
     }
   } catch {
-    // The write already succeeded; a failed bulk refetch (e.g. a response
-    // over MAX_RESPONSE_BYTES on a very busy budget) must not fail the tool
-    // call. Fall through to per-transaction GETs below.
   }
 
-  // Fetch stragglers (outside the window, or absent from the list response)
-  // concurrently; the shared rate limiter still meters the actual requests.
   const missingIds = [...wantedIds].filter((id) => !byId.has(id));
   await Promise.all(missingIds.map(async (id) => {
     byId.set(id, await getFormattedTransaction(budgetId, id));
@@ -1070,12 +944,6 @@ async function verifyBulkTransactionUpdates(budgetId, requestedUpdates, response
   return { verification, verified: results.map((r) => r.refetched) };
 }
 
-// Approval accounting for batch writes. "How many are approved now" and "how
-// many did this call approve" are different numbers whenever the batch contains
-// rows that were already approved, and only the second one can be reported to a
-// user as the result of their request. The before-states come from the
-// pre-write fetch; rows with no before-state are counted separately rather than
-// guessed at. verifiedTransactions is index-aligned with requestedUpdates.
 function summarizeApprovalChanges(requestedUpdates, beforeById, verifiedTransactions) {
   const counts = {
     approved_count: 0,
@@ -1094,28 +962,17 @@ function summarizeApprovalChanges(requestedUpdates, beforeById, verifiedTransact
   return counts;
 }
 
-// YNAB scheduled transactions that realize get composite IDs like `uuid_YYYY-MM-DD`.
-// Strip the date suffix so API lookups work correctly.
 function normalizeTransactionId(id) {
   return id.replace(/_\d{4}-\d{2}-\d{2}$/, "");
 }
 
-// Pretty-print small payloads for readability; large ones (e.g. full budget
-// exports) are emitted compactly — indentation inflates a multi-MB result by
-// ~30% for no benefit to a machine consumer.
 const PRETTY_PRINT_MAX_BYTES = 65536;
 
 function ok(data) {
-  // Single choke point for entity decoding: every tool returns through ok(),
-  // so no per-tool formatter can forget it.
   decodeTextFieldsDeep(data);
   const compact = JSON.stringify(data);
   const text = compact.length > PRETTY_PRINT_MAX_BYTES ? compact : JSON.stringify(data, null, 2);
   const content = [{ type: "text", text }];
-  // Surface a pacing warning to the model when the trailing-hour request
-  // budget runs low (YNAB enforces 200/hour per token; the local limiter is
-  // set below that). Silent enforcement alone lets a model burn the budget
-  // on low-value calls and then stall mid-workflow.
   const remaining = ynabRequestsRemaining();
   if (remaining !== null && remaining <= 50) {
     content.push({
@@ -1126,8 +983,6 @@ function ok(data) {
   return { content };
 }
 
-// Trailing-hour request counter for user-visible pacing warnings. The token
-// bucket above enforces the limit; this only reports how much budget is left.
 const apiRequestTimes = [];
 
 function recordApiRequest() {
@@ -1250,8 +1105,6 @@ async function fetchTransactions({
     }
     const data = await entityCache.read({
       budgetId: resolveBudgetId(budgetId), resource: "transactions", scope: JSON.stringify([transactionPath, type ?? null]),
-      // Filtered endpoint deltas can omit a row that moved out of that scope.
-      // Replacing its full scoped baseline avoids retained stale membership.
       deltaSupported: !hasResourceFilter && !effectiveMonth && !type,
       coverage: effectiveMonth ? { kind: "month", since_date: effectiveMonth, until_date: endOfMonth(effectiveMonth), type: type ?? null } : { kind: "history_since", since_date: effectiveSinceDate && effectiveSinceDate < allHistorySinceDate() ? effectiveSinceDate : allHistorySinceDate(), type: type ?? null, resource_scope: accountId ? { account_id: accountId } : categoryId ? { category_id: categoryId } : payeeId ? { payee_id: payeeId } : "budget" },
       load: (cursor, coverage) => ynabFetch(transactionPath, { query: { since_date: effectiveMonth ? undefined : coverage.since_date, type, last_knowledge_of_server: cursor } }),
@@ -1270,9 +1123,6 @@ async function fetchTransactions({
   });
 }
 
-// Some YNAB API errors are accurate but dead-ended: they say what failed and
-// give no route forward, so a caller retries the same call or invents a
-// workaround that damages the record. Attach the known-good procedure instead.
 const ERROR_HINTS = [
   {
     match: /unauthorized_scope/i,
@@ -1339,18 +1189,14 @@ async function run(fn) {
   }
 }
 
-// Report a failed tool call by tool name only; arguments are never passed.
 function reportToolError(error) {
   if (!onToolError) return;
   try {
     onToolError(toolErrorContext.getStore()?.toolName ?? "unknown", error);
   } catch {
-    // Reporting must never change a tool's result.
   }
 }
 
-// Track the active tool name for reportToolError, and report handler errors
-// that escape run() before the MCP SDK turns them into an error result.
 function withToolErrorReporting(name, handler) {
   if (!onToolError) return handler;
   return (args, extra) => toolErrorContext.run({ toolName: name }, async () => {
@@ -1448,7 +1294,6 @@ async function secureFetch(input, init = {}) {
   try {
     return await secureFetchRequest(input, init);
   } finally {
-    // Applied-write timeouts and reads concurrent with a write also expire.
     if (writes) invalidateReadCache();
   }
 }
@@ -1475,8 +1320,6 @@ async function secureFetchRequest(input, init = {}) {
         return fingerprint(actual) === fingerprint(expected);
       });
     } else if (context.plan.input?.operationId && context.plan.before?.operation) {
-      // Recovery can skip already-applied steps; only recorded absolute values
-      // are authorized, independent of which pending step comes next.
       authorized = context.plan.before.operation.steps.some(step => {
         const base = `/v1/plans/${pathSegment(context.plan.input.budgetId)}`;
         const expected = step.kind === "transaction_category"
@@ -1492,9 +1335,6 @@ async function secureFetchRequest(input, init = {}) {
     if (!authorized) throw new Error("The outbound write differs from the exact approved preview. No additional write was attempted; request a new preview.");
   }
 
-  // Single token-injection choke point for both SDK-mediated calls and
-  // ynabFetch: the injected token replaces whatever Authorization header the
-  // ynab SDK set from its construction-time placeholder token.
   const accessToken = getAccessToken ? await getAccessToken() : null;
   if (!accessToken) {
     throw new Error("YNAB access token is unavailable or expired. Reconnect this MCP server to YNAB and try again.");
@@ -1514,8 +1354,6 @@ async function secureFetchRequest(input, init = {}) {
     try {
       res = await fetchOnce(url, init);
     } catch (e) {
-      // A network failure can leave a non-idempotent request in an unknown
-      // state on the server, so only reads are retried on thrown errors.
       if (attempt < maxRetries && isIdempotentRequest(init)) {
         await sleep(backoffDelayMs(attempt));
         continue;
@@ -1523,8 +1361,6 @@ async function secureFetchRequest(input, init = {}) {
       throw e;
     }
 
-    // 429 means YNAB rejected the request without processing it, so any
-    // method is safe to retry; other retryable statuses are reads-only.
     const retryable = res.status === 429
       || (RETRYABLE_HTTP_STATUSES.has(res.status) && isIdempotentRequest(init));
     if (retryable && attempt < maxRetries) {
@@ -1532,8 +1368,6 @@ async function secureFetchRequest(input, init = {}) {
       continue;
     }
 
-    // Cheap early guard: the header can lie (absent under chunked transfer,
-    // compressed size under gzip), so the decoded body is capped below too.
     const contentLength = Number.parseInt(res.headers.get("content-length") || "", 10);
     if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
       throw new Error(`YNAB response exceeded ${MAX_RESPONSE_BYTES} bytes`);
@@ -1544,9 +1378,6 @@ async function secureFetchRequest(input, init = {}) {
 
 const BODYLESS_HTTP_STATUSES = new Set([204, 205, 304]);
 
-// Read the decoded body with a hard byte cap and hand callers an equivalent
-// Response. Enforcing this inside secureFetch bounds every request path —
-// SDK-mediated calls buffer and parse res.json() with no cap of their own.
 async function enforceResponseSizeCap(res) {
   if (!res.body || BODYLESS_HTTP_STATUSES.has(res.status)) return res;
   const reader = res.body.getReader();
@@ -1594,7 +1425,6 @@ function buildYnabUrl(path) {
   return new URL(`${BASE_URL}${path}`);
 }
 
-// Direct API helper for endpoints not yet in the ynab SDK
 async function ynabFetch(path, { method = "GET", body, query } = {}) {
   const url = buildYnabUrl(path);
   for (const [key, value] of Object.entries(query || {})) {
@@ -1602,7 +1432,6 @@ async function ynabFetch(path, { method = "GET", body, query } = {}) {
   }
   const opts = {
     method,
-    // The Authorization header is injected per-request by secureFetch.
     headers: { "Content-Type": "application/json" },
   };
   if (body) opts.body = JSON.stringify(body);
@@ -1617,28 +1446,14 @@ async function ynabFetch(path, { method = "GET", body, query } = {}) {
   return json.data;
 }
 
-// --- Server ---
-
 const ynabRateLimit = createYnabRateLimiter();
-// The real bearer token is injected per-request by secureFetch (from
-// getAccessToken); the SDK is constructed with a placeholder that never
-// reaches the wire.
 const constructionToken = "token-injected-by-secure-fetch";
 const api = new ynab.API(constructionToken, BASE_URL);
-// The ynab SDK's Configuration exposes a `config` setter that replaces its
-// inner options object; this is how every SDK request is routed through
-// secureFetch (host pinning, rate limiting, retries, timeout).
 api._configuration.config = { accessToken: constructionToken, basePath: BASE_URL, fetchApi: secureFetch };
 if (api._configuration.fetchApi !== secureFetch) {
-  // The public Configuration.fetchApi getter is exactly what the SDK's request
-  // path reads. Fail loudly rather than silently issuing unprotected requests
-  // if a future SDK version changes this contract.
   throw new Error("ynab SDK configuration shape changed: secure fetch wiring did not take effect. Refusing to start.");
 }
 
-// Sent once at initialize. Clients such as Claude read this without a user
-// picking a prompt or resource, so it carries the rules that most often go
-// wrong in practice; the ynab://guide/* resources hold the long form.
 const SERVER_INSTRUCTIONS = [
   "Omit budgetId to use the default budget. YNAB budget connector. Amounts are dollars (negative = outflow, positive = inflow); dates are YYYY-MM-DD.",
   "Find IDs with list_accounts, search_categories, search_payees. To locate transactions use search_transactions (text and/or amount, paged) before get_transactions; an unfiltered get_transactions on a busy budget is slow and stops at its row cap.",
@@ -1671,8 +1486,6 @@ function completeToolConfig(name, config = {}) {
     ...config,
     title,
     inputSchema: config.inputSchema ?? {},
-    // Placeholder contract for clients that require one; the shape is the
-    // tool's JSON text under `result`. Kept minimal: it ships on every tool.
     outputSchema: config.outputSchema ?? { result: z.unknown() },
   };
 }
@@ -1696,9 +1509,6 @@ async function withStructuredContent(handler, args, extra) {
   };
 }
 
-// Validate executor input against the target tool's schema. Direct MCP calls
-// are validated by the SDK; the ynab_tool_execute / ynab_write_tool_execute
-// passthroughs would otherwise hand raw JSON to handlers unchecked.
 function parseToolExecuteInput(toolName, input) {
   const shape = toolCatalog.get(toolName)?.config?.inputSchema;
   if (!shape) return input ?? {};
@@ -1707,16 +1517,12 @@ function parseToolExecuteInput(toolName, input) {
     const issues = parsed.error.issues
       .map((issue) => `${issue.path.join(".") || "(input)"}: ${issue.message}`)
       .join("; ");
-    // Name the accepted keys so a caller who guessed a field (id instead of
-    // transactionId) can correct it without another round trip.
     const accepted = Object.keys(shape).join(", ");
     throw new Error(`Invalid input for ${toolName}: ${issues}. Accepted arguments: ${accepted}.`);
   }
   return parsed.data;
 }
 
-// Run a registered tool's handler through the same structured-content wrapper
-// a direct call gets, so passthrough responses keep one response shape.
 function invokeRegisteredTool(toolName, input) {
   const tool = registeredTools.get(toolName);
   if (!tool) return null;
@@ -1775,8 +1581,6 @@ async function buildCategoryPlan(tool, input) {
     if (!amount) continue;
     if (tool === "move_category_budget" && amount > source.budgeted) throw new Error("Move exceeds the source budgeted amount.");
     const destination = tool === "retire_category" ? null : (await api.categories.getMonthCategoryById(bid, month, to)).data.category;
-    // Debit before credit reduces duplicate allocation, but only durable intent,
-    // readback and conflict-aware recovery make partial outcomes recoverable.
     steps.push({ id: `budget:${month}:${from}`, kind: "category_budget", target: { month, categoryId: from }, before: { budgeted: source.budgeted }, after: { budgeted: source.budgeted - amount } });
     if (destination) steps.push({ id: `budget:${month}:${to}`, kind: "category_budget", target: { month, categoryId: to }, before: { budgeted: destination.budgeted }, after: { budgeted: destination.budgeted + amount } });
   }
@@ -1901,10 +1705,6 @@ function writesEnabled() {
   return !!allowWrites;
 }
 
-// How a caller turns writes on depends on where the server runs. The hosted
-// OAuth connector cannot set env vars or restart, so telling a ChatGPT/Claude
-// user to "restart with YNAB_ALLOW_WRITES=1" is impossible to act on; they must
-// reconnect and grant write access at the YNAB consent screen instead.
 function writeEnableGuidance() {
   if (runtime.tokenSource?.source === "ynab_oauth") {
     return "This connection is read-only. Reconnect this connector in your MCP client and check \"Allow write access\" on the YNAB consent screen (new grants default to read-only). If write tools still do not appear after a write-authorized reconnect, check whether your client needs a developer/beta mode or workspace-admin approval to expose custom-connector write actions.";
@@ -2019,8 +1819,6 @@ registerTool("preview_write_tool", {
   return ok(await previews.issue({ tool_name, ...plan }));
 })));
 
-// ==================== User & Budgets ====================
-
 registerTool(
   "get_user",
   { description: "Get authenticated user ID. For credential diagnostics without an API request, use ynab_auth_status." },
@@ -2112,8 +1910,6 @@ registerTool(
     })
 );
 
-// ==================== Accounts ====================
-
 function formatAccount(a) {
   const out = {
     id: a.id,
@@ -2183,11 +1979,6 @@ registerTool(
     })
 );
 
-// ==================== Categories ====================
-
-// YNAB API 1.86: goal_frequency configures a recurring NEED target. The API
-// rejects it without goal_target or alongside goal_target_date; say so before
-// the round trip.
 function goalFrequencyMismatch({ goalFrequency, goalTarget, goalTargetDate }) {
   if (goalFrequency === undefined) return null;
   if (goalTarget === undefined || goalTarget === null) {
@@ -2408,8 +2199,6 @@ registerTool(
     })
 );
 
-// ==================== Payees ====================
-
 registerTool(
   "list_payees",
   { description: "List payee IDs and transfer_account_id. Use transfer payee IDs, never invented Transfer names. Prefer search_payees for name lookup.", inputSchema: {
@@ -2470,8 +2259,6 @@ registerTool(
     })
 );
 
-// ==================== Payee Locations ====================
-
 registerTool(
   "list_payee_locations",
   { description: "List GPS locations recorded by YNAB mobile transactions; may be empty. Scope with get_payee_locations_by_payee.", inputSchema: { budgetId: z.string().optional() } },
@@ -2507,8 +2294,6 @@ registerTool(
       return ok(data.payee_locations);
     })
 );
-
-// ==================== Months ====================
 
 function formatMonth(m) {
   return withCurrencyFields(
@@ -2581,8 +2366,6 @@ registerTool(
     })
 );
 
-// ==================== Money Movements ====================
-
 function formatMoneyMovement(m) {
   return withCurrencyFields({
     id: m.id,
@@ -2643,8 +2426,6 @@ registerTool(
       return ok(data.money_movement_groups);
     })
 );
-
-// ==================== Transactions ====================
 
 function formatSubtransaction(s) {
   return withCurrencyFields(
@@ -2742,13 +2523,10 @@ registerTool(
       if (freshness === "cached" || includeFreshness) {
         return ok({ ...readCollectionResult(data, "transactions", page.rows, { freshness, includeFreshness, coverage }), ...page.meta });
       }
-      // Uncapped, unpaged results keep the historical bare-array shape.
       return ok(page.capped ? { transactions: page.rows, ...page.meta } : page.rows);
     })
 );
 
-// Resolve transferToAccountId/transferToAccountName on create inputs into
-// payee_id, fetching the account list once per call however many rows ask.
 async function resolveTransferPayees(bid, txns) {
   for (const t of txns) {
     const problem = transferInputMismatch(t);
@@ -2803,7 +2581,6 @@ registerTool(
     })
 );
 
-// Resolve the exact immutable match references, without scheduled-ID fallback.
 registerTool(
   "resolve_matched_transactions",
   { description: "Resolve match_broken matched_transaction_id values from review_unapproved. Deduplicates up to 50 IDs. Returns orphan only for transaction 404; found includes the row for duplicate review, not proof to delete it. Other failures abort with an error. Read-only.", inputSchema: {
@@ -2813,7 +2590,6 @@ registerTool(
   ({ budgetId, matchedTransactionIds }) =>
     run(async () => {
       const bid = resolveBudgetId(budgetId);
-      // A missing/inaccessible budget must not turn every reference into an orphan.
       await api.plans.getPlanSettingsById(bid);
       const results = [];
       for (const id of new Set(matchedTransactionIds)) {
@@ -2849,8 +2625,6 @@ registerTool(
         const { data } = await api.transactions.getTransactionById(bid, normalizedId);
         return ok(formatTransaction(data.transaction));
       } catch (e) {
-        // Only fall back for composite IDs on resource_not_found. Other errors
-        // (auth, rate limit, network) and non-composite not-founds bubble up unchanged.
         if (!isComposite || e?.error?.name !== "resource_not_found") throw e;
         try {
           const { data } = await api.scheduledTransactions.getScheduledTransactionById(bid, normalizedId);
@@ -2980,12 +2754,10 @@ registerTool(
     run(async () => {
       const bid = resolveBudgetId(budgetId);
       const requested = { id: transactionId, accountId, date, amount, payeeId, payeeName, categoryId, memo, cleared, approved, flagColor, subtransactions };
-      // Capture before-state (one GET) so the change lands in the undo journal.
       let before = null;
       try {
         before = await getFormattedTransaction(bid, transactionId);
       } catch {
-        // Missing before-state only degrades undo; the update itself proceeds.
       }
       const { data } = await api.transactions.updateTransaction(bid, transactionId, {
         transaction: mapTransactionUpdate(requested),
@@ -3057,8 +2829,6 @@ registerTool(
     run(async () => {
       const bid = resolveBudgetId(budgetId);
       for (const t of txns) {
-        // Same predicate the mapping below uses; a present-but-empty id must
-        // be rejected here, not silently sent to YNAB as the lookup key.
         if ((t.id !== undefined) === (t.importId !== undefined)) {
           throw new Error("Each transaction update must provide exactly one of id or importId.");
         }
@@ -3067,17 +2837,10 @@ registerTool(
         ...(t.id !== undefined ? { id: t.id } : { import_id: t.importId }),
         ...mapTransactionUpdate(t),
       }));
-      // Capture before-states pre-write for the undo journal (id-based rows
-      // only; importId-only rows have no id yet and journal as non-undoable).
       const beforeById = await fetchTransactionsByIds(bid, txns.filter((t) => t.id !== undefined).map((t) => t.id));
       const { data } = await api.transactions.updateTransactions(bid, {
         transactions: mapped,
       });
-      // Resolve importId-only entries to real transaction ids (from the PATCH
-      // response) so post-write verification can refetch them. YNAB import_ids
-      // are only unique per account, so a requested import_id that matches
-      // more than one returned transaction is ambiguous — refuse to verify
-      // (and potentially retry-write) against the wrong transaction.
       const wantedImportIds = new Set(txns.filter((t) => t.importId !== undefined).map((t) => t.importId));
       const byImportId = new Map();
       const ambiguous = new Set();
@@ -3172,7 +2935,6 @@ registerTool(
       const updates = txns.map((t) => ({ id: t.id, approved: true }));
       const mapped = updates.map((t) => ({ id: t.id, ...mapTransactionUpdate(t) }));
       const { data: updData } = await api.transactions.updateTransactions(bid, { transactions: mapped });
-      // The pre-write fetch above is the before-state: every row was unapproved.
       const beforeById = new Map(txns.map((t) => [normalizeTransactionId(t.id), formatTransaction(t)]));
       const { verification, verified } = await verifyBulkTransactionUpdates(bid, updates, updData.transactions);
       await journalTransactionUpdates(
@@ -3264,8 +3026,6 @@ registerTool(
       return ok(data);
     })
 );
-
-// ==================== Scheduled Transactions ====================
 
 function formatScheduledSubtransaction(s) {
   return withCurrencyFields(
@@ -3388,7 +3148,6 @@ registerTool(
   ({ budgetId, scheduledTransactionId, accountId, date, frequency, amount, payeeId, payeeName, categoryId, memo, flagColor }) =>
     run(async () => {
       const bid = resolveBudgetId(budgetId);
-      // PUT replaces the full resource - fetch current values to merge with updates
       const { data: current } = await api.scheduledTransactions.getScheduledTransactionById(bid, scheduledTransactionId);
       const existing = current.scheduled_transaction;
 
@@ -3427,12 +3186,6 @@ registerTool(
     })
 );
 
-// ==================== Convenience Tools ====================
-
-// Category search over both the category name and its group name, tokenized so
-// a natural-language phrase still lands. A whole-phrase substring hit ranks
-// above per-token hits, and a name hit above a group hit, so the exact match a
-// single-word query would have found stays at the top of a multi-word result.
 function matchCategoriesByQuery(categoryGroups, query, { includeHidden = false } = {}) {
   const phrase = normalizeSearchText(query);
   const tokens = [...new Set(phrase.split(" ").filter(Boolean))];
@@ -3513,8 +3266,6 @@ registerTool(
   ({ budgetId, query }) =>
     run(async () => {
       const { data } = await api.payees.getPayees(resolveBudgetId(budgetId));
-      // Match against the entity-decoded name so "B&H" finds a payee YNAB
-      // stores as "B&amp;H Photo Video" (and vice versa).
       const q = normalizeSearchText(query);
       const matches = data.payees
         .filter((p) => normalizeSearchText(p.name).includes(q))
@@ -3524,11 +3275,6 @@ registerTool(
     })
 );
 
-// Compact projection: only the fields needed to act on a transaction.
-// matched_transaction_id survives for match_broken rows specifically — the
-// triage this tool documents for that flag is "GET the matched id", which
-// compact mode made impossible by dropping the id along with the other
-// import/match fields.
 function slimUnapprovedTransaction(t) {
   const slim = {
     id: t.id,
@@ -3545,9 +3291,6 @@ function slimUnapprovedTransaction(t) {
   return slim;
 }
 
-// Net total plus, when the rows run both directions, the inflow/outflow split.
-// A bare net ("Adobe: -12.83") reads as one small charge even when it is five
-// rows including two refunds, so the split is what keeps a header honest.
 function summarizeGroupAmounts(transactions) {
   let inflow = 0, outflow = 0;
   for (const t of transactions) {
@@ -3562,10 +3305,6 @@ function summarizeGroupAmounts(transactions) {
   };
 }
 
-// Group headers describe the whole group, never just its first row. When a
-// payee's rows span categories, category_name is null (there is no single true
-// answer) and category_names lists every one of them, so a model summarizing
-// from headers alone cannot attribute the group to the wrong category.
 function buildUnapprovedPayeeGroups(categorized, { summary = false, compact = false } = {}) {
   const byPayee = new Map();
   for (const t of categorized) {
@@ -3580,8 +3319,6 @@ function buildUnapprovedPayeeGroups(categorized, { summary = false, compact = fa
       if (t.category_name == null) hasCategorylessRow = true;
       else if (!names.includes(t.category_name)) names.push(t.category_name);
     }
-    // A transfer or split row carries no category name of its own; paired with
-    // any named category that still makes the group mixed.
     const mixedCategories = names.length > 1 || (names.length > 0 && hasCategorylessRow);
     const base = {
       payee,
@@ -3590,7 +3327,6 @@ function buildUnapprovedPayeeGroups(categorized, { summary = false, compact = fa
       mixed_categories: mixedCategories,
       count: transactions.length,
       ...summarizeGroupAmounts(transactions),
-      // Aggregate flags across all transactions in the group (deduplicated)
       flags: [...new Set(transactions.flatMap((t) => t.flags ?? []))],
     };
     if (summary) return base;
@@ -3610,21 +3346,10 @@ registerTool(
     run(async () => {
       const bid = resolveBudgetId(budgetId);
 
-      // Fetch unapproved transactions across all history. YNAB defaults an
-      // omitted since_date to one year ago, which would silently hide older
-      // unapproved transactions from the review queue (approve_transactions
-      // already fetches full history; keep the two views consistent).
       const { data: unapprovedData } = await api.transactions.getTransactions(bid, allHistorySinceDate(), undefined, "unapproved");
       const txns = unapprovedData.transactions.map(formatTransaction);
       const unapprovedIds = new Set(txns.map((t) => t.id));
 
-      // Fetch approved history for the payee-context lookups below. YNAB's own
-      // default lookback for transaction lists is one year, and flags like
-      // new_payee / no_prior_amount_match mislabel payees last seen outside a
-      // short window (quarterly bills especially), so match that default. If
-      // the larger response cannot be fetched (e.g. over MAX_RESPONSE_BYTES on
-      // a huge budget), fall back to a bounded recent window rather than
-      // failing the whole review.
       const yearAgo = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
       const since60 = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
       let histData;
@@ -3635,7 +3360,6 @@ registerTool(
       }
       const histTxns = histData.transactions.filter((t) => t.approved && !unapprovedIds.has(t.id));
 
-      // Build payee history lookups (using raw milliunits for history, convert to dollars for the set)
       const payeeAmounts = {}; // payeeId -> Set of dollar amounts seen
       const payeeCategories = {}; // payeeId -> Map of categoryId -> categoryName
       for (const h of histTxns) {
@@ -3652,7 +3376,6 @@ registerTool(
         }
       }
 
-      // Attach flags to each unapproved transaction
       function flagTransaction(t) {
         const flags = [];
         const isTransfer = !!t.transfer_account_id;
@@ -3686,10 +3409,8 @@ registerTool(
       const categorized = [], uncategorized = [];
       for (const t of flaggedTxns) (isCategorized(t) ? categorized : uncategorized).push(t);
 
-      // Group categorized transactions by payee for easier per-group review
       const groups = buildUnapprovedPayeeGroups(categorized, { summary, compact });
 
-      // Build uncategorized payload — full transactions by default, by-payee aggregates when summary:true
       const uncategorizedPayload = (() => {
         if (!summary) return compact ? uncategorized.map(slimUnapprovedTransaction) : uncategorized;
         return buildUnapprovedPayeeGroups(uncategorized, { summary: true })
@@ -3870,13 +3591,7 @@ registerTool(
   }
 );
 
-// ==================== Undo Journal ====================
-// Every transaction-level write is journaled with enough before-state to
 // reverse it (pattern adapted from Maronato/ynab-mcp and jeangnc/ynab-mcp-server).
-// Storage is the injected async journal interface (local file for stdio, KV
-// for hosted deployments); a null journal disables journaling entirely.
-// Category/payee/scheduled writes are journaled without undo data
-// (undoable: false) — reversing those safely needs human judgment.
 
 async function appendUndoEntry(entry) {
   if (!journal) return null;
@@ -3912,8 +3627,6 @@ async function appendUndoEntry(entry) {
   }
 }
 
-// Extract the before-values of exactly the fields a requested update changes,
-// so undo restores only what this operation touched.
 function beforeFieldsForUpdate(requested, beforeTransaction) {
   if (!beforeTransaction) return null;
   const fields = {};
@@ -3924,8 +3637,6 @@ function beforeFieldsForUpdate(requested, beforeTransaction) {
   return fields;
 }
 
-// One list request covering recent history, with per-transaction GET fallback
-// only for stragglers — same budget-friendly shape as prefetchUpdatedTransactions.
 async function fetchTransactionsByIds(budgetId, ids) {
   const wanted = new Set(ids.map(normalizeTransactionId));
   const byId = new Map();
@@ -3938,23 +3649,18 @@ async function fetchTransactionsByIds(budgetId, ids) {
       if (wanted.has(id)) byId.set(id, formatTransaction(t));
     }
   } catch {
-    // Fall through to per-transaction GETs.
   }
   const missing = [...wanted].filter((id) => !byId.has(id));
   await Promise.all(missing.map(async (id) => {
     try {
       byId.set(id, await getFormattedTransaction(budgetId, id));
     } catch {
-      // Missing before-state degrades that row to undoable: false; it must
-      // not block the write.
     }
   }));
   return byId;
 }
 
 async function journalTransactionUpdates(tool, budgetId, requestedUpdates, beforeById, description, verifiedTransactions) {
-  // Reuse the fresh verification snapshot; missing rows cannot be invented or
-  // trigger another per-row read here. They remain audit-only.
   const verifiedById = new Map((verifiedTransactions || []).filter(t => t?.id).map(t => [normalizeTransactionId(t.id), t]));
   const rows = [];
   const after = [];
@@ -4040,8 +3746,6 @@ registerTool(
             accountId: t.account_id,
             date: t.date,
             amount: t.amount,
-            // Recreate through the payee name when no payee id survived the
-            // delete, so a named payee is not silently dropped.
             payeeId: t.payee_id ?? undefined,
             payeeName: t.payee_id ? undefined : (t.payee_name ?? undefined),
             categoryId: t.category_id,
@@ -4075,10 +3779,6 @@ registerTool(
     })
 );
 
-// ==================== Category Workflows ====================
-// The YNAB API has no category merge or delete endpoint (its category paths
-// support only GET/POST/PATCH), so these are composite workflows: move the
-// transactions, move or zero the budgeted amounts, then the empty category
 // is retired by hand in the YNAB UI. Adapted from justmytwospence/ynab-mcp.
 
 const MAX_BUDGET_MOVE_MONTHS = 24;
@@ -4175,8 +3875,6 @@ registerTool(
       });
     })
 );
-
-// ==================== Audits ====================
 
 registerTool(
   "audit_credit_card_payments",
@@ -4279,18 +3977,11 @@ registerTool(
     })
 );
 
-// ==================== Analytics ====================
-// Deterministic, read-only analytics computed from transaction history.
-// Income classification uses category identities, and spending nets refunds.
-// See lib/analytics.mjs and docs/analytics-improvements.md for methodology.
-
 function isTransfer(t) {
   return !!t.transfer_account_id;
 }
 
 function summarizeIncomeExpenseByMonth(transactions, { incomeCategoryIds = [] } = {}) {
-  // Preserve the exported helper's dollar-input contract. Runtime tools pass
-  // raw integer amounts directly to summarizeIncomeExpenseMilliunits.
   const toMilliunits = (t) => ({ ...t, amount: milliunits(t.amount), subtransactions: t.subtransactions?.map(toMilliunits) });
   return summarizeIncomeExpenseMilliunits(transactions.map(toMilliunits), { incomeCategoryIds }).months;
 }
@@ -4334,7 +4025,6 @@ registerTool(
 );
 
 // Existing recurring-charge analytics were adapted from Maronato/ynab-mcp.
-// This helper is retained; the additions in lib/analytics.mjs are independent.
 const RECURRING_CADENCES = [
   { name: "weekly", days: 7, tolerance: 2 },
   { name: "biweekly", days: 14, tolerance: 3 },
@@ -4485,7 +4175,6 @@ registerTool(
     const until = untilDate || new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 0)).toISOString().slice(0, 10);
     const since = sinceDate || new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 6, 1)).toISOString().slice(0, 10);
     if (until > today.toISOString().slice(0, 10)) throw new Error("untilDate must not be in the future; an unfinished month cannot be treated as a complete spending observation.");
-    // Validate/cap the requested window before requesting history.
     spendingTrends([], { sinceDate: since, untilDate: until });
     const [data, identity] = await Promise.all([
       fetchTransactions({ budgetId: bid, sinceDate: since, untilDate: until }), analyticsIncomeIdentity(bid, incomeCategoryIds),
@@ -4510,19 +4199,12 @@ registerTool(
   })
 );
 
-// ==================== Export ====================
-
 function csvEscape(value) {
   if (value === null || value === undefined) return "";
   const text = String(value);
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-// Spreadsheet applications evaluate a cell whose text begins with =, +, -, @,
-// TAB, or CR as a formula. Payee names (often raw bank-import merchant
-// strings), memos, and account/category names are external or free-form text,
-// so those columns get the standard leading-apostrophe guard; date, amount,
-// and id columns stay byte-exact for programmatic consumers.
 const CSV_FORMULA_LEAD = /^[=+\-@\t\r]/;
 
 function csvSafeText(value) {
@@ -4568,7 +4250,6 @@ registerTool(
       const data = await fetchTransactions({ budgetId, sinceDate, untilDate, type, accountId, categoryId, payeeId, month });
       const all = data.transactions.filter((t) => !t.deleted).map(formatTransaction);
       const cap = maxRows ?? TRANSACTION_LIST_DEFAULT_LIMIT;
-      // YNAB returns date-ascending; keep the newest rows when capping.
       const txns = all.length > cap ? all.slice(all.length - cap) : all;
       const content = [{ type: "text", text: buildTransactionsCsv(txns) }];
       if (all.length > cap) {
@@ -4581,11 +4262,8 @@ registerTool(
     })
 );
 
-// ==================== Prompts & Resources ====================
-// Workflow prompts and a general-methodology knowledge base, so any MCP host
 // gets guided workflows without a separate skill. Patterns adapted from
 // Maronato/ynab-mcp and senivel/you-need-an-advisor-mcp. Content is generic
-// YNAB methodology — nothing budget-specific.
 
 const YNAB_METHODOLOGY_TEXT = `# YNAB Methodology Primer
 
@@ -4767,14 +4445,7 @@ return {
 
 }
 
-// --- Default stdio instance ---
-// Identical behavior to the pre-factory single-instance server: credentials,
-// budget, and write gating come from the Node config resolution above, and
-// the undo journal is the local ~/.ynab-mcp-undo.json file.
-// Workers import only the factory and build authenticated instances inside
-// McpAgent.init(). Do not construct the unused stdio instance at global scope:
-// its random session identity requires an active Worker request context.
-
+// Not built at global scope in Workers: its random session identity needs a request context.
 const defaultInstance = IS_CLOUDFLARE_WORKERS ? null : createYnabServer({
   getAccessToken: async () => API_TOKEN || null,
   tenantId: createHash("sha256").update(API_TOKEN || "discovery-only").digest("hex"),
@@ -4794,10 +4465,6 @@ const defaultInstance = IS_CLOUDFLARE_WORKERS ? null : createYnabServer({
 });
 
 const server = defaultInstance?.server;
-
-// --- Exports (unit tests) ---
-// Re-export the default instance's internals under the pre-factory names so
-// test/unit.test.mjs and downstream importers work unchanged.
 
 const {
   dollars,
@@ -4889,13 +4556,7 @@ export {
   createFsJournal,
 };
 
-// --- Start ---
-// In Cloudflare Workers there is no stdio to bind and process-level handlers
-// are meaningless; the Worker consumer calls createYnabServer itself.
-
 if (!IS_CLOUDFLARE_WORKERS) {
-  // Exit after a bounded Sentry flush; without SENTRY_DSN the flush is a
-  // resolved no-op and these exit immediately as before.
   const exitAfterFlush = (code) => {
     flushErrorReporting(2000).finally(() => process.exit(code));
   };
@@ -4912,15 +4573,11 @@ if (!IS_CLOUDFLARE_WORKERS) {
     exitAfterFlush(1);
   });
 
-  // Signal handlers replace Node's default termination, so install them only
-  // when there are queued Sentry events to flush.
   if (errorReportingEnabled()) {
     process.once("SIGTERM", () => exitAfterFlush(143));
     process.once("SIGINT", () => exitAfterFlush(130));
   }
 
-  // YNAB_MCP_NO_AUTOSTART=1 lets tests import this module for its exported
-  // helpers without binding an MCP server to stdio.
   if (process.env.YNAB_MCP_NO_AUTOSTART !== "1") {
     const transport = new StdioServerTransport();
     await server.connect(transport);

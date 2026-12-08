@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseAnalyticsDate, resolveIncomeCategoryIds, summarizeIncomeExpenseMilliunits, transactionComponents, spendingTrends, scheduledOccurrenceDates, forecastScheduledBalances } from "../lib/analytics.mjs";
 
-// All values, account names, and merchant evidence in this suite are synthetic.
 const tx = (id, date, amount, category_id = "food", extra = {}) => ({ id, date, amount, category_id, category_name: "Nourriture", payee_id: "fake-shop", payee_name: "Fake Shop", account_id: "checking", deleted: false, ...extra });
 const groups = [{ id: "internal", name: "Groupe système", internal: true, categories: [{ id: "income", name: "Entrée: À attribuer", internal: true }] },
   { id: "ordinary", name: "Dépenses", internal: false, categories: [{ id: "food", name: "Inflow: Ready to Assign", internal: false }] }];

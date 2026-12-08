@@ -1,6 +1,3 @@
-// Static page bodies for the connector. Every page carries non-affiliation
-// language per docs/hosted-oauth-connector.md and YNAB's naming guidance.
-
 import { CONNECTOR_ORIGIN } from "./brand-assets.js";
 
 const NON_AFFILIATION = "MCP Server for YNAB is an independent open-source project by Oliver Ames. We are not affiliated, associated, or in any way officially connected with YNAB or any of its subsidiaries or affiliates. The official YNAB website can be found at <a href=\"https://www.ynab.com\">www.ynab.com</a>. The names YNAB and You Need A Budget, as well as related names, tradenames, marks, trademarks, emblems, and images are registered trademarks of YNAB.";
@@ -52,8 +49,6 @@ ${body}
 </html>`;
 }
 
-// This script only copies the public endpoint. The homepage permits its exact
-// SHA-256 hash; consent and other public pages remain script-free.
 export const LANDING_SCRIPT = `
 const endpoint = document.getElementById("connector-endpoint");
 const copyButton = document.getElementById("copy-endpoint");

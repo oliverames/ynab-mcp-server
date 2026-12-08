@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-// Regenerates worker/src/connector-icon-assets.js from codex/assets/icon.png.
-//
-// The source is a 1024px rounded-rect app tile with 101px of transparent margin
-// on every side (macOS icon grid). Web icons are far smaller than that, so the
-// margin is trimmed and the tile is scaled to fill each canvas. The apple-touch
-// icon is an opaque full-bleed square, because iOS applies its own mask and
-// fills transparent pixels black.
-//
-// The vector favicon (/favicon.svg) and the /assets/ynab-tree-icon-v2.png
-// alias are not derived from the tile; they are carried over unchanged from the
-// existing generated module so this script never alters them.
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -24,8 +13,6 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const sourcePath = join(repoRoot, "codex", "assets", "icon.png");
 const outputPath = join(repoRoot, "worker", "src", "connector-icon-assets.js");
 
-// Tile bounds inside the 1024px source, and the inset that clears the rounded
-// corners so the apple-touch crop is fully opaque (verified below).
 const TILE = { size: 822, offset: 101 };
 const APPLE_TOUCH_INSET = 58;
 
@@ -90,11 +77,6 @@ try {
   }
   generated.push({ name: "CONNECTOR_APPLE_TOUCH_ICON_PNG", buffer: await readFile(applePath) });
 
-  // A single 32x32 frame. The six-frame variant (16,32,48,64,128,256) produced
-  // an uncompressed 370 KB ICO, which is large enough that icon resolvers give
-  // up rather than decode it. sosumi.ai, whose connector icon does render in
-  // Claude, serves exactly one 32x32 frame at 4,286 bytes. See WORKLOG
-  // 2026-07-30.
   const icoPath = join(temporaryDirectory, "favicon.ico");
   await magick(
     tilePath, "-filter", "Lanczos", "-resize", "32x32", "-strip",
@@ -102,7 +84,6 @@ try {
   );
   generated.push({ name: "CONNECTOR_FAVICON_ICO", buffer: await readFile(icoPath) });
 
-  // Carried over unchanged from the existing module (see the header comment).
   const existing = await import(`${pathToFileURL(outputPath).href}?t=${Date.now()}`);
   generated.push({ name: "CONNECTOR_FAVICON_SVG", buffer: Buffer.from(existing.CONNECTOR_FAVICON_SVG) });
   generated.push({ name: "CONNECTOR_TREE_4096_PNG", buffer: Buffer.from(existing.CONNECTOR_TREE_4096_PNG) });

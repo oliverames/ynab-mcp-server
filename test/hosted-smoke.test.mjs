@@ -15,9 +15,6 @@ const { packageJson } = await import("../scripts/lib/smoke-client.mjs");
 
 const token = () => randomBytes(12).toString("hex");
 
-// A local stand-in for the hosted connector: the provider's discovery,
-// dynamic registration, PKCE authorization-code and rotating refresh-token
-// endpoints, plus a bearer-protected Streamable HTTP /mcp.
 async function startMockConnector({ grantScope = "read", serverFactory, rejectRefresh = false } = {}) {
   const clients = new Map();
   const codes = new Map();
@@ -145,7 +142,6 @@ function memoryStore(initial = null, { failSave = false } = {}) {
   };
 }
 
-// The "browser": follows the consent page's redirect to the loopback callback.
 const browser = (mutate = (href) => href) => async (authorizeUrl) => {
   const response = await fetch(authorizeUrl, { redirect: "manual" });
   const location = response.headers.get("location");

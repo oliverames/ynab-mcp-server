@@ -3,19 +3,13 @@
   "name": "ynab-mcp-connector",
   "observability": { "enabled": true, "head_sampling_rate": 1 },
   "main": "src/index.js",
-  // Serve only the custom domain.
   "workers_dev": false,
   "compatibility_date": "2025-03-10",
   "compatibility_flags": ["nodejs_compat"],
-  // Cloudflare creates each custom-domain DNS record and certificate at deploy
-  // time. The old custom domain and its connector-managed DNS are retired separately.
   "routes": [
     { "pattern": "ames-ynab.link", "custom_domain": true }
   ],
   "kv_namespaces": [
-    // OAuthProvider grant/client/token storage (props encrypted; tokens hashed),
-    // Legacy connector tokens/journals remain here only until user deletion.
-    // The id is filled in after `wrangler kv namespace create OAUTH_KV`.
     { "binding": "OAUTH_KV", "id": "eabb2d32169f4fa68e8d58a61cd45190" }
   ],
   "durable_objects": {
@@ -26,26 +20,15 @@
     ]
   },
   "migrations": [
-    // SQLite-backed DO class — required for McpAgent and allowed on the free plan.
     { "tag": "v1", "new_sqlite_classes": ["YnabMCP"] },
     { "tag": "v2", "new_sqlite_classes": ["OAuthTransientState"] },
     { "tag": "v3", "new_sqlite_classes": ["OAuthCredentials"] }
   ],
   "vars": {
-    // Never let the shared stdio module autostart or read local config in the Worker.
     "CONNECTOR_BASE_URL": "https://ames-ynab.link",
-    // Temporary old-origin compatibility ends after validated cutover.
-    // Clearing this does not delete stored grants, credentials, or journals.
     "CONNECTOR_COMPATIBILITY_ORIGINS": "",
-    // Explicit browser origins allowed to call the MCP transport. Native and
-    // server-to-server clients omit Origin and remain supported.
     "MCP_ALLOWED_ORIGINS": "https://chatgpt.com,https://claude.ai,https://claude.com,https://chat.mistral.ai,https://lechat.mistral.ai",
     "YNAB_MCP_NO_AUTOSTART": "1",
     "YNAB_DISABLE_AGENT_CONFIG_FALLBACK": "1"
   }
-  // Secrets (set with `wrangler secret put`, never in this file):
-  //   YNAB_CLIENT_ID          — YNAB OAuth application client id
-  //   YNAB_CLIENT_SECRET      — YNAB OAuth application secret
-  //   COOKIE_ENCRYPTION_KEY   — random 32+ byte key for consent/state HMACs and deletion CSRF
-  //   DATA_ENCRYPTION_KEY     — separate random 32+ byte key for YNAB tokens/journals
 }

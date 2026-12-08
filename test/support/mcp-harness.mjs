@@ -6,7 +6,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FakeYnabHttpServer } from "./fake-ynab.mjs";
 
-// Never load developer config, autostart stdio, or resolve real credentials in this harness.
 process.env.YNAB_MCP_NO_AUTOSTART = "1";
 process.env.YNAB_DISABLE_AGENT_CONFIG_FALLBACK = "1";
 process.env.YNAB_API_TOKEN = "fake-unused-bootstrap-token";
@@ -65,7 +64,6 @@ export async function createMcpHarness({ fake, token = "fake-token-a", sessionId
     },
     async write(name, args = {}) {
       const { previewToken } = await this.preview(name, args);
-      // Explicit approval in these fixtures is synthetic, supplied by the fixture user.
       return this.call(name, { ...args, previewToken, confirmed: true });
     },
     async close() {

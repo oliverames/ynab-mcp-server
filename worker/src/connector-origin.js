@@ -1,6 +1,3 @@
-// A custom-domain migration keeps each OAuth issuer and resource intact.
-// Never derive an accepted origin from Host, Origin, or forwarded headers.
-
 function configuredOrigin(value) {
   if (typeof value !== "string" || !value.trim()) {
     throw new TypeError("A connector origin is required");
@@ -40,8 +37,6 @@ export function createOriginScopedOAuthRouter({
   defaultOrigin,
   beforeFetch,
 }) {
-  // Provider construction is deferred until a configured-origin request. The
-  // cache holds policy only; all storage bindings and secrets stay request-local.
   const providers = new Map();
 
   return {
@@ -55,10 +50,6 @@ export function createOriginScopedOAuthRouter({
       const requestUrl = new URL(request.url);
       const requestedOrigin = requestUrl.origin;
       if (!configuration.allowedOrigins.has(requestedOrigin)) {
-        // Plain HTTP for a configured HTTPS origin is sent to HTTPS. Google's
-        // favicon service looks a site up by its http:// address, and a 421 there
-        // keeps the connector logo out of Claude's list. The target is only ever
-        // an origin already in the allowed set, never one taken from the request.
         if (requestUrl.protocol === "http:" && configuration.allowedOrigins.has(`https://${requestUrl.host}`)) {
           return new Response(null, {
             status: 308,
@@ -86,10 +77,6 @@ export function createOriginScopedOAuthRouter({
           resource: `${requestedOrigin}/mcp`,
           authorization_servers: [requestedOrigin],
         };
-        // The library allows HTTP resource identifiers for local development,
-        // but explicit authorization_servers must be HTTPS. For the already
-        // validated loopback origin, discovery derives the local issuer from
-        // the token endpoint instead. HTTPS production remains explicitly pinned.
         if (requestedOrigin.startsWith("http:")) delete resourceMetadata.authorization_servers;
         provider = createProvider({
           ...providerOptions,

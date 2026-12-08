@@ -160,9 +160,6 @@ test("loopback development accepts only its configured origin and port", async (
   assert.equal((await router.fetch(new Request("http://127.0.0.1:8787/mcp"), env, {})).status, 421);
 });
 
-// Only the WorkerEntrypoint runtime import is bridged for Node. The installed
-// OAuth provider's DCR, PKCE, crypto, grants, audience checks, and refresh logic
-// below run unchanged; deployment verification also exercises actual workerd.
 register(`data:text/javascript,${encodeURIComponent(`
   export async function resolve(specifier, context, nextResolve) {
     if (specifier === "cloudflare:workers") return {
@@ -262,7 +259,6 @@ test("existing old-origin grants survive migration with exact issuer, resource, 
   const originalEnv = { CONNECTOR_BASE_URL: OLD_ORIGIN, OAUTH_KV: kv };
   const oldGrant = await authorizeFixture(providerRouter(), originalEnv, OLD_ORIGIN);
 
-  // A new router models a new Worker deployment using the SAME grant storage.
   const router = providerRouter();
   const migratedEnv = { ...originalEnv, CONNECTOR_BASE_URL: NEW_ORIGIN, CONNECTOR_COMPATIBILITY_ORIGINS: OLD_ORIGIN };
   for (const origin of [OLD_ORIGIN, NEW_ORIGIN]) {

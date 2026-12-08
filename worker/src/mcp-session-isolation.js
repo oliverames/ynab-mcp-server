@@ -1,9 +1,5 @@
 import { credentialIdentity, isCredentialBinding, sha256base64url } from "./ynab-oauth.js";
 
-// McpAgent addresses objects using an MCP session ID supplied by the client.
-// Bind the public opaque session component to authenticated grant props.
-// Keep the exact same protocol:name string for native idFromName, PartyServer
-// setName, and McpAgent transport/session parsing; do not rewrite DO names.
 export function scopedMcpNamespace(namespace, scopeHash) {
   return new Proxy(namespace, {
     get(target, property) {
@@ -27,8 +23,6 @@ export function withCredentialMcpNamespace(handler) {
     async fetch(request, env, ctx) {
       if (request.method === "OPTIONS") return handler.fetch(request, env, ctx);
       const props = ctx?.props;
-      // Legacy grants reach only the factory's discovery mode, but their
-      // sessions must still be separate across YNAB users and from v2 grants.
       const scope = isCredentialBinding(props) ? `consent:${credentialIdentity(props)}`
         : typeof props?.ynabUserId === "string" && props.ynabUserId ? `legacy:${encodeURIComponent(props.ynabUserId)}` : null;
       if (!scope) return Response.json({ error: "invalid_grant", error_description: "Reconnect the YNAB connector in your MCP client." }, { status: 401 });

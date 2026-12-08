@@ -57,9 +57,6 @@ export {
   CONNECTOR_TREE_4096_PNG_SHA256,
 };
 
-// The YNAB API Terms expressly permit integrations to use this exact
-// "Works with YNAB" asset. Keep the decoded SVG bytes unchanged.
-// Source: https://api.ynab.com/papi/works_with_ynab.svg
 export const WORKS_WITH_YNAB_SOURCE_URL =
   "https://api.ynab.com/papi/works_with_ynab.svg";
 export const WORKS_WITH_YNAB_SVG_SHA256 =
@@ -118,8 +115,6 @@ export const CONNECTOR_RESOURCE_METADATA = {
   resource_name: "YNAB",
 };
 
-// Public branding follows the configured canonical endpoint. OAuth resource
-// metadata is separately scoped to the exact hostname handling each request.
 export function remoteServerInfo(origin = CONNECTOR_ORIGIN) {
   const canonical = new URL(origin).origin;
   return {
