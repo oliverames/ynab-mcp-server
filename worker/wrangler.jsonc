@@ -3,8 +3,7 @@
   "name": "ynab-mcp-connector",
   "observability": { "enabled": true, "head_sampling_rate": 1 },
   "main": "src/index.js",
-  // Approved final retirement configuration: serve only the new custom domain.
-  // Preserve the cutover version/settings for rollback; see docs/domain-migration.md.
+  // Serve only the custom domain.
   "workers_dev": false,
   "compatibility_date": "2025-03-10",
   "compatibility_flags": ["nodejs_compat"],
