@@ -14,6 +14,4 @@ Mixed category merchants, recent reviewed split history, matching split schedule
 
 `proposed_edits` contains only `{ id, categoryId }` entries suitable for a later `update_transactions` request. It contains neither `confirmed:true` nor a write-preview token. Present the specific proposals and their evidence, create an exact authenticated-scope preview through the write gate, and obtain explicit user approval before execution. A recommendation, confidence label, or preview token is not consent. The write gate must reread and validate current state; the suggestion's timestamps do not authorize a write.
 
-This module adds deterministic recommendations and explicit abstention to the existing category search and unapproved transaction review. Existing `search_categories` still finds categories by names, and `get_transactions` still exposes payee history for manual review. No parser or automatic import/categorization scope is added. The implementation is original; no upstream code is copied.
-
 Run the synthetic offline regression suite with `node --test test/category-suggestions.test.mjs`. It covers localization, payee identity, recency, uncertain merchants, schedules, splits, tombstones, transfers/refunds, malicious bank text, complete-history selection, write abstention, and separate budgets.

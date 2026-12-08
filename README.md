@@ -80,16 +80,9 @@ Add this Streamable HTTP URL to Claude.ai, ChatGPT, Mistral Vibe Work, or anothe
 https://ames-ynab.link/mcp
 ```
 
-The old `https://ynab.amesvt.com/mcp` endpoint has been retired. If a client
-still uses the old hostname, add the new URL as a new connection and authorize
-there; OAuth tokens stay bound to the hostname where they were issued.
-Stored credentials and journals are preserved, but a new consent has its own
-isolated journal. See the
-[migration and rollback plan](docs/domain-migration.md).
-
 The client opens this connector's consent page and then sends you to YNAB to sign in. Leave the write-access box unchecked for a read-only connection, or enable it when you need the write tools. The connector stores OAuth tokens and undo data with application-layer encryption in Cloudflare KV; the AI client receives only the connector's own scoped token. See the live [privacy policy](https://ames-ynab.link/privacy), [data-deletion flow](https://ames-ynab.link/delete), and [deployment documentation](worker/README.md).
 
-The [July 15 acceptance record](docs/YNAB-COMPLETE-WORKLOG-2026-07-15.md) documents earlier signed-in checks. It isn't a current availability check. The Worker supports scoped authorization, encrypted token storage, and account deletion. High-impact tools retain their `confirmed: true` input requirement after write access is enabled.
+The Worker supports scoped authorization, encrypted token storage, and account deletion. High-impact tools retain their `confirmed: true` input requirement after write access is enabled.
 
 ### Install as a Plugin
 
@@ -112,7 +105,7 @@ The repository also carries host-specific marketplace and plugin manifests for H
 
 Go to [YNAB Developer Settings](https://app.ynab.com/settings/developer) and create a new personal access token.
 
-Do not ask another YNAB user for a personal access token. If you are building a public connector for accounts you do not own, use YNAB OAuth instead.
+If you are building a public connector for accounts you do not own, use YNAB OAuth instead.
 
 Credential lookup order:
 
@@ -752,16 +745,11 @@ When the trailing-hour budget drops to 50 requests or fewer, tool responses appe
 
 The hosted OAuth connector runs on Cloudflare Workers at [`ames-ynab.link`](https://ames-ynab.link). Its implementation notes are in [worker/README.md](worker/README.md) and [docs/hosted-oauth-connector.md](docs/hosted-oauth-connector.md). For data handling details for the local package, see [docs/privacy.md](docs/privacy.md).
 
-The Cloudflare connector is separate from a private container deployment. Its availability also depends on the YNAB application's authorization limits and approval state. Repository code doesn't establish the current upstream approval status.
+The Cloudflare connector is separate from a private container deployment. Its availability also depends on the YNAB application's authorization limits.
 
 ### Glama Hosting
 
 The repo is ready for [Glama](https://glama.ai) MCP hosting: the root [`glama.json`](glama.json) claims the registry listing (per [Glama's glama.json spec](https://glama.ai/blog/2025-07-08-what-is-glamajson)), and the [`Dockerfile`](Dockerfile) is what Glama's GitHub integration builds. To deploy: Glama dashboard → MCP Hosting → deploy from GitHub → select this repo, then set environment variables `YNAB_API_TOKEN` (required), `YNAB_BUDGET_ID` (recommended), and `YNAB_DISABLE_AGENT_CONFIG_FALLBACK=1` (no agent config files exist in the container). Leave `YNAB_ALLOW_WRITES` unset until you have verified the deployment read-only, and keep the deployment **private** because its env vars hold your personal token. `YNAB_OP_PATH` is unsupported in hosted containers (no 1Password CLI); the server reports this explicitly and falls back to discovery-only mode rather than crashing. Glama wraps the stdio transport as a Streamable HTTP Gateway endpoint automatically.
-
-### Distribution Scope
-
-The local package, hosted OAuth connector, and host-specific plugin manifests have different credential and write-access settings. Review the selected route before distributing it. Public directory approval is separate from publishing source or an npm package.
-
 ---
 
 ## Testing
@@ -775,9 +763,9 @@ npm test
 cd worker && npm test
 ```
 
-`npm test` runs the existing unit tests, safety-model checks and synthetic agent fixtures. The root suites run in CI (`.github/workflows/ci.yml`) on Node 20, 22, and 24 for pushes to main and every pull request, along with `release:check` and a credential-free MCP smoke test. The Worker suite covers consent-page escaping, OAuth state/PKCE, encrypted consent-scoped Durable Object credentials and CAS journals, multi-client/multi-user boundaries, refresh rotation, failed authorization rollback, and ownership-verified deletion. Legacy shared grants require deliberate reconnection after deployment.
+`npm test` runs the existing unit tests, safety-model checks and synthetic agent fixtures. The root suites run in CI (`.github/workflows/ci.yml`) on Node 20, 22, and 24 for pushes to main and every pull request, along with `release:check` and a credential-free MCP smoke test. The Worker suite covers consent-page escaping, OAuth state/PKCE, encrypted consent-scoped Durable Object credentials and CAS journals, multi-client/multi-user boundaries, refresh rotation, failed authorization rollback, and ownership-verified deletion.
 
-`npm run test:eval` runs scripted synthetic agent trajectories through real MCP and loopback fake HTTP. It makes no model-provider calls and does not claim to benchmark model reasoning. The stateful fake suite covers imports/splits, historical delta cache, applied-write timeouts, partial failures, stale previews, undo conflicts and malicious memo instructions. See [harness details](docs/testing-harness.md) and the [approved coverage checklist](docs/improvement-coverage.md).
+`npm run test:eval` runs scripted synthetic agent trajectories through real MCP and loopback fake HTTP. It makes no model-provider calls and does not claim to benchmark model reasoning. The stateful fake suite covers imports/splits, historical delta cache, applied-write timeouts, partial failures, stale previews, undo conflicts and malicious memo instructions. See [harness details](docs/testing-harness.md).
 
 ### Live Integration Tests
 

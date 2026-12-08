@@ -153,7 +153,7 @@ flow and a newly approved preview.
   See "Edge configuration (Cloudflare)" below.
 - Run read-only smoke tests through `/mcp`.
 - If writes are enabled, run the batch category+approval smoke against a dedicated test budget and assert post-write refetch verification.
-- Require an exact expiring consent-bound preview token and separate `confirmed: true` human approval for every write. A preview is not consent. Validate stale state, conflicts, partial outcomes and credential/session boundaries with synthetic fixtures before any approved deployment.
+- Require an exact expiring consent-bound preview token and separate `confirmed: true` human approval for every write. A preview is not consent. Validate stale state, conflicts, partial outcomes and credential/session boundaries with synthetic fixtures.
 
 ## Edge configuration (Cloudflare)
 
@@ -181,8 +181,8 @@ the browser consent flow keeps the check:
 (http.host eq "HOST" and (http.request.uri.path in {"/mcp" "/sse" "/register" "/token"} or starts_with(http.request.uri.path, "/.well-known/") or starts_with(http.request.uri.path, "/register/")))
 ```
 
-Do not disable Browser Integrity Check for the whole zone, and do not tick the
-broad skip options (all managed rules, Super Bot Fight Mode, Security Level) —
+Leave Browser Integrity Check on for the rest of the zone and leave the broad
+skip options (all managed rules, Super Bot Fight Mode, Security Level) unticked;
 they skip far more than this needs. Skipping the check on the protected paths
 costs little, since `/mcp` and `/sse` require a valid bearer token and `/token`
 requires a valid code plus PKCE verifier.

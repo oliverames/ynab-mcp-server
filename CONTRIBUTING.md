@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports and focused pull requests are welcome. Please open an issue before starting a large change so we can agree on the scope and avoid duplicate work.
+Bug reports and focused pull requests are welcome.
 
 ## Local checks
 
@@ -29,9 +29,6 @@ The live integration suite writes temporary records to a real YNAB budget. Use a
 
 ## Pull requests
 
-- Keep the server read-only by default.
-- Preserve exact single-use previews, separate human confirmation, and expected-count checks for writes.
-- Never commit YNAB tokens, budget exports, transaction details, or local credential files.
 - Add or update offline tests for behavior changes.
 - Update the README and plugin metadata when a user-facing interface changes.
 - Keep each pull request to one clear concern.

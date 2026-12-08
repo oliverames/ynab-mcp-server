@@ -1,48 +1,7 @@
-# Analytics improvements
+# Analytics
 
-All tools in this document are read-only. They use deterministic calculations,
-make no model-provider calls, and do not apply suggested changes. Tests use only
-synthetic accounts, categories, schedules, and transactions.
-
-## Coverage checklist
-
-- [x] Positive category refunds reduce spending rather than disappearing.
-- [x] Income classification uses category IDs resolved from category/group
-  `internal` metadata; transaction display names are never income classifiers.
-- [x] Ambiguous or older metadata fails clearly and accepts explicit
-  `incomeCategoryIds` from `list_categories`. Where an adapter provides account
-  payment-category ID linkage, those IDs are excluded and rejected as income.
-- [x] Income reversals reduce income. Deleted rows and transfers are excluded.
-- [x] Split components are counted once, with their own income/category/transfer
-  identity. Inconsistent splits fail rather than produce incomplete totals.
-- [x] Monetary sums use integer milliunits and retain fractional-cent amounts.
-  Savings percentages are rounded to two decimals after net amounts are summed.
-- [x] Uncategorized positive inflows are reported separately; they are excluded
-  from income and spending until classified. Savings describes known categorized
-  cashflows, so investigate these rows before treating it as a complete picture.
-- [x] Monthly category/payee trends include refunds, zero-activity months, stable
-  IDs, split payees, complete/partial-month labels, and prior-month comparisons.
-- [x] Unusual-spending observations state the threshold and evidence and require
-  at least three prior complete months. They make no fraud or causality claim.
-- [x] Scheduled-payment account forecasts include income, outflows, and transfers
-  once, including missing transfer counterparts and split-transfer components.
-- [x] Forecasts retain calendar month-end anchors and disclose unsupported,
-  ambiguous, malformed, missing-account, and overdue/today schedule limitations.
-- [x] Registered-tool through mocked HTTP tests prove these tools perform GETs
-  only and request explicit history dates without presentation-row caps.
-
-## Existing behavior versus additions
-
-| Tool | Existing coverage | Improvement/addition |
-| --- | --- | --- |
-| `get_income_expense_summary` | Monthly income/spending and savings | Correct category refunds, localized metadata-based identities, split/transfer handling, reversals, exact money sums, explicit classification evidence |
-| `get_budget_health` | Current month health and trailing savings indicator | Uses the corrected income/spending calculation; reports classification and unknown inflows |
-| `detect_recurring_charges` | Repeated equal outflows by payee and estimated annual cost | Already covered; retained without a duplicate recurrence detector |
-| `review_unapproved` | New payees, novel amounts, category drift and approval review | Already covered; the new observation concerns historical monthly totals, not approval or fraud |
-| `audit_account_reconciliation` | Cleared/uncleared balances and open register items | Already covered; forecast projects future scheduled account ledger changes |
-| `list_scheduled_transactions` | Raw manual schedules | Already covered; forecast expands dates and computes daily balances |
-| `get_spending_trends` | No existing grouped historical comparison | New category/payee net monthly totals, changes and explained observations |
-| `forecast_scheduled_balances` | No existing scheduled balance projection | New future scheduled balance projection with evidence and omissions |
+The analytics tools are read-only. They use deterministic calculations, make no
+model-provider calls, and do not apply suggested changes.
 
 ## Income and refunds
 
@@ -117,14 +76,7 @@ bill amounts, unrecorded income, imports, interest and fees are excluded.
 The `events` list identifies schedules and derived transfers supporting the
 projection. Bank memos are not included in forecast evidence.
 
-## Verification and provenance
+## Tests
 
-Run `node --test test/analytics.test.mjs test/analytics-tools.test.mjs` for 28
-offline cases covering the helper formulas and registered-tool/HTTP boundary.
-The existing exported-helper regression in `test/unit.test.mjs` now passes
-income IDs explicitly rather than English display names.
-
-These additions are independently implemented. No upstream implementation code
-was copied. The category/group flag and date assumptions were checked against
-the repository's saved YNAB OpenAPI schema, [YNAB API changelog](https://api.ynab.com/)
-and the official schedule guide. No AGPL implementation was consulted or copied.
+Run `node --test test/analytics.test.mjs test/analytics-tools.test.mjs` for the
+offline cases covering the helper formulas and the registered-tool/HTTP boundary.
